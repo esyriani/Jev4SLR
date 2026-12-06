@@ -3,15 +3,20 @@
 import math
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, localcontext
+from fractions import Fraction
 
 from .schemas import response_probability
-from .screening import EXCLUDE, INCLUDE
+from .screening import EXCLUDE, INCLUDE, MAYBE_EXCLUDE, MAYBE_INCLUDE, choice_probabilities, selected_choice
 
 UK = "UK"
 DEFAULT_CONFIDENCE_THRESHOLD = Decimal("0.0")
 BINARY_BOUNDARY = Decimal("0.5")
-# Rounding p adds at most 2 * 0.005 to the derived margin. Rounding native confidence adds 0.005.
-CONFIDENCE_ROUNDING_TOLERANCE = Decimal("0.015")
+ABSTENTION_REASONS = {
+    "NATIVE_MAYBE_INCLUDE": "MI",
+    "NATIVE_MAYBE_EXCLUDE": "ME",
+    "LOW_CONFIDENCE_INCLUDE": "LOW_CONF_INCLUDE",
+    "LOW_CONFIDENCE_EXCLUDE": "LOW_CONF_EXCLUDE",
+}
 
 
 def probability(value: object, field: str) -> Decimal:
@@ -38,8 +43,9 @@ def complement(value: Decimal) -> Decimal:
 @dataclass(frozen=True)
 class Decision:
     derived_confidence: Decimal
-    binary_decision: str
+    binary_decision: str | None
     screening_decision: str
+    abstention_reason: str | None = None
 
 
 def decide(probability_include: object, confidence_threshold: object) -> Decision:
@@ -50,7 +56,39 @@ def decide(probability_include: object, confidence_threshold: object) -> Decisio
         context.prec = max(context.prec, -p.as_tuple().exponent + 2)
         confidence = abs(2 * p - 1)
     binary = INCLUDE if p >= BINARY_BOUNDARY else EXCLUDE
-    return Decision(confidence, binary, UK if confidence < threshold else binary)
+    if confidence < threshold:
+        return Decision(confidence, binary, UK, f"LOW_CONFIDENCE_{binary}")
+    return Decision(confidence, binary, binary)
+
+
+def choice_confidence(probabilities: dict[str, Decimal]) -> Fraction:
+    count = len(probabilities)
+    return (count * Fraction(max(probabilities.values())) - 1) / (count - 1)
+
+
+def confidence_tolerance(options: int) -> Fraction:
+    # The top probability and reported confidence can each be rounded by up to 0.005.
+    return Fraction(1, 200) * (Fraction(options, options - 1) + 1)
+
+
+def decimal_value(value: Fraction) -> Decimal:
+    return Decimal(value.numerator) / Decimal(value.denominator)
+
+
+def decide_categorical(choice: object, probabilities: dict[str, Decimal], threshold: Decimal | None) -> tuple[Decision, Fraction]:
+    if threshold is not None:
+        threshold = probability(threshold, "confidence_threshold")
+    distribution = choice_probabilities(probabilities, 4)
+    native = selected_choice(choice, distribution)
+    confidence = choice_confidence(distribution)
+    if confidence < 0:
+        raise ValueError("Maximum four-way Choice probability must be at least 0.25.")
+    margin = decimal_value(confidence)
+    if native in (MAYBE_INCLUDE, MAYBE_EXCLUDE):
+        return Decision(margin, None, UK, f"NATIVE_{native}"), confidence
+    if threshold is not None and confidence < threshold:
+        return Decision(margin, None, UK, f"LOW_CONFIDENCE_{native}"), confidence
+    return Decision(margin, None, native), confidence
 
 
 def classify(reference: str, decision: str) -> str:
@@ -83,9 +121,18 @@ class Confusion:
     def evaluated(self) -> int:
         return self.classified + self.uk
 
+    @property
+    def positives(self) -> int:
+        return self.tp + self.fn + self.uk_pos
+
+    @property
+    def negatives(self) -> int:
+        return self.tn + self.fp + self.uk_neg
+
     def counts(self) -> dict[str, int]:
         return {"N": self.evaluated, "N_classified": self.classified, "TP": self.tp, "TN": self.tn,
-                "FP": self.fp, "FN": self.fn, "UK": self.uk, "UK_POS": self.uk_pos, "UK_NEG": self.uk_neg}
+                "FP": self.fp, "FN": self.fn, "UK": self.uk, "UK_POS": self.uk_pos, "UK_NEG": self.uk_neg,
+                "N_positive": self.positives, "N_negative": self.negatives}
 
 
 def _ratio(numerator: int, denominator: int) -> float | None:
@@ -105,4 +152,5 @@ def metrics(matrix: Confusion) -> dict[str, float | None]:
         "precision": _ratio(tp, predicted_positive), "recall": recall, "specificity": specificity,
         "NPV": _ratio(tn, predicted_negative), "workload": _ratio(predicted_positive + matrix.uk, matrix.evaluated),
         "abstention_rate": _ratio(matrix.uk, matrix.evaluated), "coverage": _ratio(matrix.classified, matrix.evaluated),
+        "retention_recall": _ratio(tp + matrix.uk_pos, matrix.positives),
     }

@@ -12,6 +12,8 @@ The SCCPS example originally replaced references to TITLE and ABSTRACT with stat
 
 For TRUSTSE, the original prompt is data/trustse_COT.txt and the adapted prompt is data/trustse_COT_jev.txt. The adaptation replaces the task and input sentences with a reference to the title and abstract fields and the screening stage. It changes the final question to retention for full-text screening. The four steps, research questions, domain knowledge, eligibility criteria, and leniency are retained. The supplied prompt already omitted requests for JSON, self-reported confidence, and explanations. SQLite stores both exact texts and their fingerprints.
 
+The separate `data/trustse_COT_jev_four_way.txt` variant changes the task sentence and final decision instruction to explain when to use each Choice outcome. The MAYBE outcomes distinguish evidence that leans toward or against eligibility when information is insufficient for a definite decision. Both retain the article for further assessment. Jev supplies the structured answer and confidence. This variant leaves the E01–E03 protocol and eligibility criteria intact.
+
 ## Sampling and resumption
 
 The TRUSTSE sample uses the capacity-aware allocator on records with a human screening label and complete title and abstract. The 30-article draw has 15 INCLUDE and 15 EXCLUDE references and is fixed across primitives. Its balance is useful for diagnosis and changes the observed label prevalence.
@@ -28,11 +30,24 @@ The experiment fingerprint includes the configuration, prompt hash, and ordered 
 
 ## Offline effectiveness evaluation
 
-The evaluator joins accepted predictions with `Articles.ScreenedDecision`. For Noul and binary Choice, `p` is the native inclusion probability. `p >= 0.5` yields INCLUDE and `abs(2p - 1)` gives the uncalibrated confidence margin. A margin strictly below the specified cutoff yields `UK`. Effectiveness reports reject four-way Choice. Its native MAYBE labels and raw responses remain available for the policy decision in Increment 5. The older M02 effectiveness scores in `results/evaluation/mock-0p0`, `mock-0p6`, and `mock-0p8` are superseded.
+The evaluator joins accepted predictions with `Articles.ScreenedDecision`. Noul and binary Choice use `p >= 0.5` and `abs(2p - 1)`, where `p` is the native inclusion probability. A margin strictly below the cutoff yields UK.
 
-For binary Choice, rounding a probability to the nearest hundredth can introduce at most `0.005` error. The absolute margin `abs(2p - 1)` changes by at most twice the error in `p`, or `0.010`. Rounding the reported confidence can add another `0.005`, giving a combined bound of `0.015`. A strictly larger gap triggers a diagnostic warning. The report preserves the native values, derived margin, and gap. The warning has no effect on the evaluation decision.
+E03 uses the existing native Choice criteria below. The exact strings and all four probabilities are stored with every request and response. The plan fingerprint includes the request bytes through their ordered hashes.
 
-Abstentions split by human reference into `UK_POS` and `UK_NEG`. Their sum is `UK`, which contributes to workload and abstention but is excluded from TP, TN, FP, and FN. Failed, pending, invalid, and unreferenced rows have no confusion outcome. `N_expected = N + N_unevaluated` counts each article once. `N_missing_reference` is a separate diagnostic and can overlap with failed, pending, and invalid counts.
+| Native category | Exact definition |
+| --- | --- |
+| INCLUDE | Retain the article for full-text screening under the protocol. |
+| MAYBE_INCLUDE | The title and abstract favor retaining the article, with substantial uncertainty. |
+| MAYBE_EXCLUDE | The title and abstract favor excluding the article, with substantial uncertainty. |
+| EXCLUDE | Exclude the article at title and abstract screening under the protocol. |
+
+Both MAYBE labels express semantic uncertainty and map to UK under both policies. The native categorical policy preserves definite labels even when their probability is below 0.5. The confidence-based categorical policy additionally sends definite decisions below the cutoff to UK. Equality at the cutoff is accepted. Zero reproduces native categorical screening. Confidence in a MAYBE label measures how strongly the distribution favors that uncertainty category.
+
+Four-way confidence is `(p_max - 0.25) / 0.75`. The general formula `(p_max - 1/K) / (1 - 1/K)` reduces to the binary margin for a normalized two-option distribution. Four-way cutoff and discrepancy comparisons use exact ratios. The evaluator requires the native category to be among the maximum-probability categories and preserves it on ties. Nearest-hundredth rounding preserves the order or creates ties. It allows the sum to differ from one by up to `K * 0.005` for independently rounded values.
+
+Under nearest-hundredth rounding, the propagated confidence error is at most `0.005 / (1 - 1/K)` from the reported probability plus `0.005` from reported confidence. The resulting limits are `0.015` for two options and `7/600` (about `0.011667`) for four. Larger gaps trigger diagnostic warnings. Reports preserve both confidence values and the gap. The warning leaves the screening decision intact.
+
+UK reasons distinguish native MAYBE_INCLUDE and MAYBE_EXCLUDE from low-confidence INCLUDE and EXCLUDE. Native MAYBE takes precedence. Each reason has a human INCLUDE and EXCLUDE count. The reason counts sum to `UK_POS` and `UK_NEG`. Failed, pending, invalid, and unreferenced rows have no confusion outcome. `N_expected = N + N_unevaluated` counts each article once. `N_missing_reference` can overlap with other unevaluated counts.
 
 | Measure | Formula |
 | --- | --- |
@@ -45,7 +60,15 @@ Abstentions split by human reference into `UK_POS` and `UK_NEG`. Their sum is `U
 | Workload | `(TP+FP+UK) / N` |
 | Abstention rate | `UK / N` |
 | Coverage | `(TP+TN+FP+FN) / N` |
+| Retention recall | `(TP+UK_POS) / (TP+FN+UK_POS)` |
 
-`N` is the number of valid evaluations, including abstentions. The six binary effectiveness metrics use only classified articles. Conditional recall can rise when a stricter threshold removes difficult articles, so interpret it with coverage and workload. A zero denominator yields an undefined metric. Balanced accuracy requires defined recall and specificity.
+`N` is the sum of the human INCLUDE and EXCLUDE counts among evaluated articles. The six binary effectiveness metrics use only classified articles. Retention recall measures how many evaluated human INCLUDE articles are included or routed for further assessment. Read it with workload and coverage. A zero denominator yields an undefined metric. Balanced accuracy requires defined recall and specificity.
 
-Evaluation CSVs record the exact SQLite reference label, its mapped classification value, the column used, and the shared SHA-256 of the article-ID-to-raw-label mapping. The report fingerprints the selected attempt records separately from their total attempt counts. Later failures therefore leave accepted prediction fingerprints stable. Paired reports require the same backend, article IDs, and reference snapshot.
+Evaluation CSVs record the exact SQLite reference label, its mapped classification value, the column used, and the shared SHA-256 of the article-ID-to-raw-label mapping. The report fingerprints the selected attempt records separately from their total attempt counts. Paired reports match backend, article IDs, prompt, model, and reference snapshot. Known differing returned builds block paired interpretation. The common screening outcome space is INCLUDE, EXCLUDE, and UK. Transition matrices split by human reference, and binary agreement is undefined for four-way Choice. Confidence diagnostics group values by reference, confusion outcome, and four-way native category.
+
+### TRUSTSE limitations
+
+- The adapted COT prompt may encourage a restrictive view of thematic relevance. Its security-oriented definition of trustworthiness may capture only part of the research questions. The instruction to focus exclusively on the topic may conflict with the leniency instruction.
+- The protocol excludes secondary and tertiary studies even though the human INCLUDE sample contains a systematic literature review. Several eligibility criteria may require full text.
+- The provenance of `ScreenedDecision` and its equality with `FinalDecision` need investigation. Historical and current TRUSTSE populations have no verified article mapping.
+- Human INCLUDE prevalence is 50% by design. The MAYBE proportions describe this small diagnostic sample. The human labels are binary, and the operational equivalence of confidence values across primitives is unresolved.

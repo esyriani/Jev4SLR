@@ -35,8 +35,17 @@ def database(research_database, tmp_path):
             _attempt(db, "N", i, noul, native_noul=noul)
             _attempt(db, "B", i, binary, native_choice="INCLUDE" if Decimal(binary) >= Decimal(".5") else "EXCLUDE",
                      native_confidence={1: ".885", 2: ".7849"}.get(i))
-            _attempt(db, "F", i, ".10", exclude=".10", maybe_include=".70" if i % 2 else ".10",
-                     maybe_exclude=".10" if i % 2 else ".70", native_choice="MAYBE_INCLUDE" if i % 2 else "MAYBE_EXCLUDE")
+        four_way = [
+            ("INCLUDE", ".40", ".20", ".25", ".15", ".19"),
+            ("EXCLUDE", ".20", ".40", ".25", ".15", ".212"),
+            ("MAYBE_INCLUDE", "0", "0", "1", "0", "1"),
+            ("MAYBE_EXCLUDE", "0", "0", "0", "1", "1"),
+            ("EXCLUDE", ".05", ".85", ".07", ".03", ".8"),
+            ("INCLUDE", ".70", ".10", ".10", ".10", ".6"),
+        ]
+        for i, (choice, include, exclude, maybe_inc, maybe_exc, confidence) in enumerate(four_way, 1):
+            _attempt(db, "F", i, include, exclude=exclude, maybe_include=maybe_inc, maybe_exclude=maybe_exc,
+                     native_choice=choice, native_confidence=confidence)
     return research_database
 
 
@@ -85,21 +94,62 @@ def test_evaluate_preserves_rows_and_uses_fixed_boundary_for_both_primitives(dat
     assert binary.summary["N_confidence_discrepancies"] == 1
 
 
-def test_four_way_choice_cannot_be_evaluated_but_remains_exportable(database, tmp_path, capsys):
+def test_four_way_choice_preserves_native_evidence_and_counts_both_abstention_types(database, tmp_path, capsys):
     original = database.read_bytes()
     with store.open_database(database, writable=False) as db:
-        with pytest.raises(ValueError, match="four-way Choice"):
-            reports.evaluate(db, "F", Decimal("0"))
-    output = tmp_path / "rejected"
-    for args in (("evaluate", "--experiment", "F"), ("compare", "--experiments", "N", "F")):
-        assert _command(database, *args, "--allow-partial", "--output", str(output)) == 1
-        assert "deferred to Increment 5" in capsys.readouterr().err
-        assert not output.exists()
+        native = reports.evaluate(db, "F")
+        sweep = [reports.evaluate(db, "F", Decimal(cutoff)) for cutoff in ("0", ".2", ".4", ".6", ".8", "1")]
+    assert native.summary["evaluation_policy"] == "native_categorical"
+    assert sweep[0].summary["evaluation_policy"] == "confidence_categorical"
+    assert [row["screening_decision"] for row in native.articles] == [row["screening_decision"] for row in sweep[0].articles]
+    assert [row["screening_decision"] for row in native.articles] == ["INCLUDE", "EXCLUDE", "UK", "UK", "EXCLUDE", "INCLUDE"]
+    assert all(row["binary_decision"] is None for row in native.articles)
+    assert native.summary["MI_NEG"] == native.summary["ME_POS"] == 1
+    assert native.summary["LOW_CONF_INCLUDE"] == native.summary["LOW_CONF_EXCLUDE"] == 0
+    assert native.articles[0]["native_confidence_gap"] == Decimal(".01")
+    assert native.articles[1]["native_confidence_gap"] == Decimal(".012")
+    assert native.articles[1]["native_confidence"] == ".212"
+    assert native.articles[1]["confusion_category"] == "TN" and native.summary["N_confidence_discrepancies"] == 1
+    for report in sweep:
+        summary = report.summary
+        assert summary["N"] == 6 and summary["N_positive"] == summary["N_negative"] == 3
+        for suffix in ("POS", "NEG"):
+            assert summary[f"UK_{suffix}"] == sum(summary[f"{reason}_{suffix}"]
+                                                   for reason in ("MI", "ME", "LOW_CONF_INCLUDE", "LOW_CONF_EXCLUDE"))
+        assert summary["UK"] == summary["UK_POS"] + summary["UK_NEG"]
+    for before, after in zip(sweep, sweep[1:]):
+        assert before.summary["UK"] <= after.summary["UK"]
+        assert before.summary["workload"] <= after.summary["workload"]
+        assert before.summary["FN"] >= after.summary["FN"]
+    assert native.summary["retention_recall"] == pytest.approx(2/3)
+    assert sweep[-1].summary["retention_recall"] == sweep[-1].summary["workload"] == 1
+    assert sweep[-1].summary["coverage"] == 0 and sweep[-1].summary["MCC"] is None
+
+    output = tmp_path / "comparison"
+    assert _command(database, "compare", "--experiments", "N", "F", "--output", str(output), "--include-text") == 0
+    assert "Warning: Four-way Choice confidence differences above 0.0116667" in capsys.readouterr().out
+    pairs = _csv(output / "paired.csv")
+    assert all(row["binary_agreement"] == row["second_binary_decision"] == "" for row in pairs)
+    assert pairs[2]["second_native_choice"] == "MAYBE_INCLUDE" and pairs[2]["second_probability_maybe_include"] == "1"
+    assert pairs[2]["second_abstention_reason"] == "NATIVE_MAYBE_INCLUDE"
+    transitions = _csv(output / "transitions.csv")
+    assert len(transitions) == 18
+    assert sum(int(row["count"]) for row in transitions if row["reference_decision"] == "INCLUDE") == 3
+    assert sum(int(row["count"]) for row in transitions if row["reference_decision"] == "EXCLUDE") == 3
+    assert next(row["count"] for row in transitions if row["reference_decision"] == "INCLUDE"
+                and row["first_screening_decision"] == "EXCLUDE" and row["second_screening_decision"] == "UK") == "1"
+    categories = {row["native_choice"]: row for row in _csv(output / "native-categories.csv")}
+    assert categories["MAYBE_INCLUDE"]["human_include_proportion"] == "0.0"
+    assert categories["MAYBE_EXCLUDE"]["human_include_proportion"] == "1.0"
+    assert any(row["group"] == "native_choice" and row["label"] == "MAYBE_INCLUDE" and row["mean"] == "1"
+               for row in _csv(output / "confidence.csv"))
+    errors = _csv(output / "baseline-errors.csv")
+    assert {row["article_id"] for row in errors} == {"A3", "A4", "A6"} and errors[0]["abstract"] == "Abstract 3"
     raw = tmp_path / "raw.csv"
     assert _command(database, "export", "--name", "F", "--output", str(raw)) == 0
     rows = _csv(raw)
-    assert Counter(row["native_choice"] for row in rows) == {"MAYBE_INCLUDE": 3, "MAYBE_EXCLUDE": 3}
-    assert rows[0]["probability_maybe_include"] == rows[1]["probability_maybe_exclude"] == ".70"
+    assert Counter(row["native_choice"] for row in rows) == {"INCLUDE": 2, "EXCLUDE": 2, "MAYBE_INCLUDE": 1, "MAYBE_EXCLUDE": 1}
+    assert rows[0]["probability_maybe_include"] == ".25" and rows[3]["probability_maybe_exclude"] == "1"
     assert database.read_bytes() == original
 
 
@@ -204,6 +254,35 @@ def test_partial_evaluation_distinguishes_failed_pending_invalid_and_reference_e
 def test_compare_requires_matching_article_ids_even_when_partial_evaluation_allowed(database, capsys):
     assert _command(database, "compare", "--experiments", "N", "other", "--allow-partial") == 1
     assert "exactly the same article IDs" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("field,value,message", [
+    ("model", "typesafe/jev-1.15", "matching model"),
+    ("prompt", "SELECTION", "matching prompt"),
+    ("prompt_sha256", "different", "matching prompt_sha256"),
+    ("dataset", "another", "matching dataset"),
+    ("model_returned", "typesafe/jev-1.14-20261130", "common returned model build"),
+])
+def test_compare_rejects_incompatible_prompt_model_or_build(database, field, value, message):
+    with store.open_database(database, writable=False) as db:
+        baseline, four = (reports.evaluate(db, name) for name in ("N", "F"))
+    if field == "model_returned":
+        for left, right in zip(baseline.articles, four.articles):
+            left[field], right[field] = "typesafe/jev-1.14-20261014", value
+    else:
+        four.summary[field] = value
+    with pytest.raises(ValueError, match=message):
+        reports.compare(baseline, four)
+
+
+def test_four_way_invalid_native_choice_is_counted_as_unevaluated(database):
+    with store.open_database(database) as db:
+        db.execute("UPDATE jev_attempts SET native_choice = 'EXCLUDE' WHERE experiment_id = 'F' AND article_id = 'A1'")
+        report = reports.evaluate(db, "F", Decimal(".4"))
+    assert report.summary["N_unevaluated"] == report.summary["N_invalid"] == 1
+    row = report.articles[0]
+    assert row["native_choice"] == "EXCLUDE" and row["execution_status"] == "ok"
+    assert "highest probability" in row["error_message"] and "confusion_category" not in row
 
 
 def test_paired_counts_cover_disagreement_correctness_and_unknowns():

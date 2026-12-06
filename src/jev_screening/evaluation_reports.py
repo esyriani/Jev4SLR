@@ -6,39 +6,56 @@ import sqlite3
 from collections import Counter
 from dataclasses import asdict, dataclass
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
+from statistics import mean, median
 
 from . import evaluation as policy, experiment_db as store, experiments, screening
 from .research import DECISION_COLUMNS, REFERENCE_LABELS
 from .storage import csv_bytes, new_artifacts
 
-EVALUATION_VERSION = "2"
+EVALUATION_VERSION = "3"
 CONTEXT_FIELDS = ("experiment_id", "dataset", "sample_id", "prompt", "model", "primitive", "backend", "choice_options")
 SIZE_FIELDS = ("N_expected", "N", "N_unevaluated", "N_classified", "N_failed", "N_pending", "N_invalid",
-               "N_missing_reference")
+               "N_missing_reference", "N_positive", "N_negative")
 CONFUSION_FIELDS = ("TP", "TN", "FP", "FN", "UK", "UK_POS", "UK_NEG")
 METRIC_FIELDS = ("MCC", "balanced_accuracy", "precision", "recall", "specificity", "NPV", "workload",
-                 "abstention_rate", "coverage")
+                 "abstention_rate", "coverage", "retention_recall")
+NATIVE_COUNTS = {label: f"N_native_{label}" for label in screening.FOUR_CHOICE_CRITERIA}
+ABSTENTION_FIELDS = tuple(f"{code}{suffix}" for code in policy.ABSTENTION_REASONS.values()
+                          for suffix in ("", "_POS", "_NEG"))
 PROBABILITY_FIELDS = ("probability_include", "probability_exclude", "probability_maybe_include", "probability_maybe_exclude")
 NATIVE_FIELDS = ("native_noul", "native_choice", "native_confidence")
 PREDICTION_FIELDS = (*PROBABILITY_FIELDS, *NATIVE_FIELDS, "model_returned")
 REFERENCE_PROVENANCE_FIELDS = ("reference_source", "references_sha256")
 REFERENCE_FIELDS = ("reference_decision", "reference_decision_raw", *REFERENCE_PROVENANCE_FIELDS)
-SUMMARY_FIELDS = (*CONTEXT_FIELDS, "confidence_threshold", "evaluation_status", *SIZE_FIELDS,
-                  *CONFUSION_FIELDS, *METRIC_FIELDS, "N_confidence_discrepancies", "evaluation_version",
+POLICY_FIELDS = ("evaluation_policy", "confidence_threshold")
+SUMMARY_FIELDS = (*CONTEXT_FIELDS, *POLICY_FIELDS, "evaluation_status", *SIZE_FIELDS,
+                  *CONFUSION_FIELDS, *METRIC_FIELDS, *NATIVE_COUNTS.values(), *ABSTENTION_FIELDS,
+                  "N_confidence_discrepancies", "confidence_tolerance", "evaluation_version", "prompt_sha256",
                   "experiment_input_sha256", "predictions_sha256", *REFERENCE_PROVENANCE_FIELDS)
-ARTICLE_FIELDS = (*CONTEXT_FIELDS, "article_id", *PREDICTION_FIELDS, "derived_confidence", "confidence_threshold",
-                  "native_confidence_gap", "confidence_discrepancy", *REFERENCE_FIELDS, "binary_decision",
-                  "screening_decision", "confusion_category", "selected_attempt", "attempt_count", "response_id",
-                  "execution_status", "evaluation_status", "error_message")
-PAIRED_VALUES = ("experiment_id", "probability_include", "derived_confidence", "native_choice", "binary_decision",
-                 "screening_decision", "confusion_category", "evaluation_status")
+ARTICLE_FIELDS = (*CONTEXT_FIELDS, "article_id", *PREDICTION_FIELDS, "derived_confidence", *POLICY_FIELDS,
+                  "native_confidence_gap", "confidence_discrepancy", "confidence_tolerance", *REFERENCE_FIELDS,
+                  "binary_decision", "screening_decision", "abstention_reason", "confusion_category",
+                  "selected_attempt", "attempt_count", "response_id", "execution_status", "evaluation_status", "error_message")
+PAIRED_VALUES = ("experiment_id", *PREDICTION_FIELDS, "derived_confidence", "native_confidence_gap",
+                 "confidence_discrepancy", *POLICY_FIELDS, "binary_decision", "screening_decision",
+                 "abstention_reason", "confusion_category", "evaluation_status")
 PAIRED_FIELDS = ("article_id", "backend", *REFERENCE_FIELDS,
                  *(f"{side}_{field}" for side in ("first", "second") for field in PAIRED_VALUES),
                  "binary_agreement", "screening_agreement")
 AGREEMENT_COUNTS = ("same_binary", "different_binary", "same_screening", "different_screening", "both_correct",
                     "both_incorrect", "only_first_correct", "only_second_correct", "both_uk", "only_first_uk",
                     "only_second_uk", "not_evaluated")
+SCREENING_DECISIONS = (screening.INCLUDE, screening.EXCLUDE, policy.UK)
+TRANSITION_CONTEXT = tuple(f"{side}_{field}" for side in ("first", "second")
+                           for field in ("experiment_id", *POLICY_FIELDS))
+TRANSITION_FIELDS = (*TRANSITION_CONTEXT, "references_sha256", "reference_decision", "first_screening_decision",
+                     "second_screening_decision", "count")
+DIAGNOSTIC_CONTEXT = ("experiment_id", "backend", "primitive", *POLICY_FIELDS, "references_sha256")
+NATIVE_CATEGORY_FIELDS = (*DIAGNOSTIC_CONTEXT, "native_choice", "human_include", "human_exclude", "total",
+                          "human_include_proportion")
+CONFIDENCE_FIELDS = (*DIAGNOSTIC_CONTEXT, "group", "label", "count", "mean", "median", "minimum", "maximum")
 
 
 @dataclass(frozen=True)
@@ -50,7 +67,8 @@ class Report:
 @dataclass(frozen=True)
 class Comparison:
     articles: list[dict]
-    counts: dict[str, int]
+    counts: dict[str, int | None]
+    transitions: list[dict]
 
 
 def _fingerprint(value) -> str:
@@ -58,28 +76,34 @@ def _fingerprint(value) -> str:
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
-def _prediction(row: dict, primitive: str, threshold: Decimal) -> dict:
-    if primitive == "noul":
+def _prediction(row: dict, threshold: Decimal | None) -> dict:
+    if row["primitive"] == "noul":
         p = policy.probability(row["native_noul"], "native_noul")
         decision = policy.decide(p, threshold)
         return {"probability_include": p, "probability_exclude": policy.complement(p), **asdict(decision)}
 
+    options = row["choice_options"]
     stored = {label: policy.probability(row[f"probability_{label.lower()}"], f"probability_{label.lower()}")
-              for label in screening.CHOICE_CRITERIA}
-    distribution = screening.choice_probabilities(stored, 2)
+              for label in screening.choice_criteria(options)}
     choice = row["native_choice"]
-    if choice is not None:
-        screening.selected_choice(choice, distribution)
-    decision = policy.decide(distribution[screening.INCLUDE], threshold)
+    if options == 4:
+        decision, confidence = policy.decide_categorical(choice, stored, threshold)
+    else:
+        distribution = screening.choice_probabilities(stored, options)
+        if choice is not None:
+            screening.selected_choice(choice, distribution)
+        decision = policy.decide(distribution[screening.INCLUDE], threshold)
+        confidence = Fraction(decision.derived_confidence)
     result = asdict(decision)
     if row["native_confidence"] is not None:
         native = policy.probability(row["native_confidence"], "native_confidence")
-        gap = policy.difference(native, decision.derived_confidence)
-        result.update(native_confidence_gap=gap, confidence_discrepancy=gap > policy.CONFIDENCE_ROUNDING_TOLERANCE)
+        gap = abs(Fraction(native) - confidence)
+        tolerance = policy.confidence_tolerance(options)
+        result.update(native_confidence_gap=policy.decimal_value(gap), confidence_discrepancy=gap > tolerance)
     return result
 
 
-def _evaluate_article(article: sqlite3.Row, attempt: sqlite3.Row | None, context: dict, threshold: Decimal,
+def _evaluate_article(article: sqlite3.Row, attempt: sqlite3.Row | None, context: dict, threshold: Decimal | None,
                       *, include_text: bool) -> dict:
     raw = dict(attempt) if attempt is not None else {}
     reference_raw = article[DECISION_COLUMNS["screening"]]
@@ -99,7 +123,7 @@ def _evaluate_article(article: sqlite3.Row, attempt: sqlite3.Row | None, context
         state, error = "pending", "No completed prediction."
     elif status == "ok":
         try:
-            decision = _prediction(row, context["primitive"], threshold)
+            decision = _prediction(row, threshold)
         except ValueError as exc:
             state, error = "invalid", str(exc)
         else:
@@ -116,11 +140,15 @@ def _evaluate_article(article: sqlite3.Row, attempt: sqlite3.Row | None, context
     return {**row, "evaluation_status": state, "error_message": error}
 
 
-def evaluate(db: sqlite3.Connection, name: str, threshold: Decimal, *, include_text: bool = False) -> Report:
-    threshold = policy.probability(threshold, "confidence_threshold")
+def evaluate(db: sqlite3.Connection, name: str, threshold: Decimal | None = None, *, include_text: bool = False) -> Report:
     config = experiments.load_config(db, name)
-    if config.primitive == "choice" and config.choice_options != 2:
-        raise ValueError(f"Experiment {name!r} uses four-way Choice. Its effectiveness policy is deferred to Increment 5.")
+    four_way = config.primitive == "choice" and config.choice_options == 4
+    if threshold is None and not four_way:
+        threshold = policy.DEFAULT_CONFIDENCE_THRESHOLD
+    if threshold is not None:
+        threshold = policy.probability(threshold, "confidence_threshold")
+    evaluation_policy = ("native_categorical" if threshold is None else "confidence_categorical") if four_way else "binary"
+    tolerance = policy.decimal_value(policy.confidence_tolerance(config.choice_options)) if config.primitive == "choice" else None
     articles = store.sample_references(db, config.sample, include_text=include_text)
     sample = store.sample_record(db, config.sample)
     if len(articles) != json.loads(sample["metadata_json"])["actual_size"]:
@@ -132,6 +160,7 @@ def evaluate(db: sqlite3.Connection, name: str, threshold: Decimal, *, include_t
         raise ValueError(f"Experiment {name!r} has predictions outside its sample.")
     context = dict(experiment_id=name, dataset=config.dataset, sample_id=config.sample, prompt=config.prompt,
                    model=config.model, primitive=config.primitive, backend=config.backend, choice_options=config.choice_options,
+                   evaluation_policy=evaluation_policy, confidence_tolerance=tolerance,
                    reference_source=f"Articles.{reference_column}", references_sha256=_fingerprint(references))
     rows = [_evaluate_article(article, selected.get(article["article_id"]), context, threshold,
                               include_text=include_text) for article in articles]
@@ -139,6 +168,9 @@ def evaluate(db: sqlite3.Connection, name: str, threshold: Decimal, *, include_t
     uk_pos = sum(row.get("confusion_category") == policy.UK and row["reference_decision"] == screening.INCLUDE for row in rows)
     matrix = policy.Confusion(categories["TP"], categories["TN"], categories["FP"], categories["FN"],
                               uk_pos, categories[policy.UK] - uk_pos)
+    abstentions = Counter((row["abstention_reason"], row["reference_decision"])
+                          for row in rows if row.get("confusion_category") == policy.UK)
+    native = Counter(row["native_choice"] for row in rows if row["evaluation_status"] == "evaluated")
     states = Counter(row["evaluation_status"] for row in rows)
     fingerprint = db.execute("SELECT input_sha256 FROM jev_experiments WHERE experiment_id = ?", (name,)).fetchone()[0]
     summary = {
@@ -148,21 +180,41 @@ def evaluate(db: sqlite3.Connection, name: str, threshold: Decimal, *, include_t
         "N_failed": states["failed"], "N_pending": states["pending"],
         "N_invalid": states["invalid"], "N_missing_reference": sum(row["reference_decision"] is None for row in rows),
         **policy.metrics(matrix), "N_confidence_discrepancies": sum(row.get("confidence_discrepancy", False) for row in rows),
+        "prompt_sha256": store.read_prompt(db, sample["dataset_id"], config.prompt)["adapted_sha256"],
         "evaluation_version": EVALUATION_VERSION, "experiment_input_sha256": fingerprint,
         "predictions_sha256": _fingerprint({article_id: {key: value for key, value in dict(row).items()
                                                         if key != "attempt_count"}
                                             for article_id, row in selected.items()}),
     }
+    choices = screening.choice_criteria(config.choice_options) if config.primitive == "choice" else ()
+    summary.update({field: native[label] if label in choices else None for label, field in NATIVE_COUNTS.items()})
+    for reason, code in policy.ABSTENTION_REASONS.items():
+        positive, negative = (abstentions[reason, label] for label in (screening.INCLUDE, screening.EXCLUDE))
+        summary.update({code: positive + negative, f"{code}_POS": positive, f"{code}_NEG": negative})
     return Report(summary, rows)
 
 
 def compare(first: Report, second: Report) -> Comparison:
     experiments.require_same_backend(report.summary["backend"] for report in (first, second))
+    for field in ("dataset", "model", "prompt", "prompt_sha256"):
+        if first.summary.get(field) != second.summary.get(field):
+            raise ValueError(f"Paired comparison requires matching {field}.")
+    first_builds, second_builds = (
+        {row["model_returned"] for row in report.articles
+         if row["evaluation_status"] == "evaluated" and row.get("model_returned")}
+        for report in (first, second)
+    )
+    if first_builds and second_builds and (first_builds != second_builds or len(first_builds) > 1):
+        raise ValueError("Paired comparison requires a common returned model build. Review cross-build results separately.")
     first_rows = {row["article_id"]: row for row in first.articles}
     second_rows = {row["article_id"]: row for row in second.articles}
     if first_rows.keys() != second_rows.keys():
         raise ValueError("Paired comparison requires exactly the same article IDs.")
     counts = dict.fromkeys(AGREEMENT_COUNTS, 0)
+    binary_applicable = all(report.summary.get("choice_options") != 4 for report in (first, second))
+    if not binary_applicable:
+        counts.update(same_binary=None, different_binary=None)
+    transitions = Counter()
     rows = []
     for article_id, left in first_rows.items():
         right = second_rows[article_id]
@@ -174,10 +226,13 @@ def compare(first: Report, second: Report) -> Comparison:
             row.update({f"{side}_{field}": article.get(field) for field in PAIRED_VALUES})
         if left["evaluation_status"] == right["evaluation_status"] == "evaluated":
             left_decision, right_decision = left["screening_decision"], right["screening_decision"]
-            binary_agreement = left["binary_decision"] == right["binary_decision"]
+            transitions[left["reference_decision"], left_decision, right_decision] += 1
+            if binary_applicable:
+                binary_agreement = left["binary_decision"] == right["binary_decision"]
+                row["binary_agreement"] = binary_agreement
+                counts["same_binary" if binary_agreement else "different_binary"] += 1
             screening_agreement = left_decision == right_decision
-            row.update(binary_agreement=binary_agreement, screening_agreement=screening_agreement)
-            counts["same_binary" if binary_agreement else "different_binary"] += 1
+            row["screening_agreement"] = screening_agreement
             counts["same_screening" if screening_agreement else "different_screening"] += 1
             if left_decision == right_decision == policy.UK:
                 counts["both_uk"] += 1
@@ -194,7 +249,43 @@ def compare(first: Report, second: Report) -> Comparison:
         else:
             counts["not_evaluated"] += 1
         rows.append(row)
-    return Comparison(rows, counts)
+    context = {f"{side}_{field}": report.summary.get(field)
+               for side, report in (("first", first), ("second", second))
+               for field in ("experiment_id", *POLICY_FIELDS)}
+    matrices = [
+        {**context, "references_sha256": first.summary.get("references_sha256"),
+         "reference_decision": reference, "first_screening_decision": before,
+         "second_screening_decision": after, "count": transitions[reference, before, after]}
+        for reference in (screening.INCLUDE, screening.EXCLUDE)
+        for before in SCREENING_DECISIONS for after in SCREENING_DECISIONS
+    ]
+    return Comparison(rows, counts, matrices)
+
+
+def _diagnostics(reports: list[Report]) -> tuple[list[dict], list[dict]]:
+    native_categories = []
+    confidence = []
+    for report in reports:
+        context = {field: report.summary[field] for field in DIAGNOSTIC_CONTEXT}
+        rows = [row for row in report.articles if row["evaluation_status"] == "evaluated"]
+        if report.summary["primitive"] == "choice":
+            counts = Counter((row["native_choice"], row["reference_decision"]) for row in rows)
+            for label in screening.choice_criteria(report.summary["choice_options"]):
+                pos, neg = (counts[label, ref] for ref in (screening.INCLUDE, screening.EXCLUDE))
+                native_categories.append({**context, "native_choice": label, "human_include": pos, "human_exclude": neg,
+                                          "total": pos + neg, "human_include_proportion": pos / (pos + neg) if pos + neg else None})
+        groups = [("reference_decision", (screening.INCLUDE, screening.EXCLUDE)),
+                  ("confusion_category", ("TP", "TN", "FP", "FN", policy.UK))]
+        if report.summary["choice_options"] == 4:
+            groups.append(("native_choice", screening.FOUR_CHOICE_CRITERIA))
+        values = {("all", "all"): [row["derived_confidence"] for row in rows]}
+        values.update({(field, label): [row["derived_confidence"] for row in rows if row[field] == label]
+                       for field, labels in groups for label in labels})
+        for (group, label), margins in values.items():
+            stats = (mean(margins), median(margins), min(margins), max(margins)) if margins else (None,) * 4
+            confidence.append({**context, "group": group, "label": label, "count": len(margins),
+                               **dict(zip(CONFIDENCE_FIELDS[-4:], stats))})
+    return native_categories, confidence
 
 
 def _require_complete(reports: list[Report]) -> None:
@@ -212,9 +303,9 @@ def _require_complete(reports: list[Report]) -> None:
 
 def _print_report(reports: list[Report], paired: Comparison | None) -> None:
     summaries = [report.summary for report in reports]
-    fields = (*CONTEXT_FIELDS[1:], "confidence_threshold", "evaluation_status", *SIZE_FIELDS, *CONFUSION_FIELDS,
-              *METRIC_FIELDS, "N_confidence_discrepancies")
-    widths = [max(16, *(len(str(summary[field])) for field in CONTEXT_FIELDS)) for summary in summaries]
+    fields = (*CONTEXT_FIELDS[1:], *POLICY_FIELDS, "evaluation_status", *SIZE_FIELDS, *CONFUSION_FIELDS,
+              *METRIC_FIELDS, "MI", "ME", "LOW_CONF_INCLUDE", "LOW_CONF_EXCLUDE", "N_confidence_discrepancies")
+    widths = [max(16, *(len(str(summary[field])) for field in (*CONTEXT_FIELDS, "evaluation_policy"))) for summary in summaries]
     print(f"{'Measure':<27}" + "  " + "  ".join(f"{row['experiment_id']:>{width}}" for row, width in zip(summaries, widths)))
     for field in fields:
         values = [summary[field] for summary in summaries]
@@ -223,33 +314,44 @@ def _print_report(reports: list[Report], paired: Comparison | None) -> None:
         print(f"{field:<27}" + "  " + "  ".join(f"{value:>{width}}" for value, width in zip(formatted, widths)))
     if any(summary["backend"] == "mock" for summary in summaries):
         print("MockJev scores are synthetic workflow checks.")
-    if any(summary["N_confidence_discrepancies"] for summary in summaries):
-        print(f"Warning: Binary Choice confidence differences above {policy.CONFIDENCE_ROUNDING_TOLERANCE} "
-              "are diagnostic. Native values are preserved.")
+    for row in summaries:
+        if row["N_confidence_discrepancies"]:
+            choice = "Binary Choice" if row["choice_options"] == 2 else "Four-way Choice"
+            print(f"Warning: {choice} confidence differences above {row['confidence_tolerance']:.6g} "
+                  f"in {row['experiment_id']} are diagnostic. Native values are preserved.")
     if any(summary["evaluation_status"] == "partial" for summary in summaries):
         print("Partial evaluation. N_unevaluated counts distinct articles. N_missing_reference can overlap "
               "with failures, pending attempts, and invalid predictions. Each column uses its own valid population.")
     if paired:
         print("\nPaired counts")
         for key, value in paired.counts.items():
-            print(f"  {key}: {value}")
+            print(f"  {key}: {'N/A' if value is None else value}")
 
 
 def _export(output: Path, reports: list[Report], paired: Comparison | None, *, include_text: bool) -> None:
+    native_categories, confidence = _diagnostics(reports)
+    text_fields = ("title", "abstract") if include_text else ()
     tables = {
         "summary.csv": (SUMMARY_FIELDS, [report.summary for report in reports]),
-        "articles.csv": (ARTICLE_FIELDS + (("title", "abstract") if include_text else ()),
+        "articles.csv": (ARTICLE_FIELDS + text_fields,
                          [article for report in reports for article in report.articles]),
+        "native-categories.csv": (NATIVE_CATEGORY_FIELDS, native_categories),
+        "confidence.csv": (CONFIDENCE_FIELDS, confidence),
     }
     if paired:
         tables["paired.csv"] = (PAIRED_FIELDS, paired.articles)
+        tables["transitions.csv"] = (TRANSITION_FIELDS, paired.transitions)
+        text_by_id = {row["article_id"]: {field: row[field] for field in text_fields} for row in reports[0].articles}
+        tables["baseline-errors.csv"] = (PAIRED_FIELDS + text_fields,
+                                         [{**row, **text_by_id[row["article_id"]]} for row in paired.articles
+                                          if row["first_confusion_category"] in ("FP", "FN")])
     files = {output / name: b"\xef\xbb\xbf" + csv_bytes(fields, ([row.get(field) for field in fields] for row in rows))
              for name, (fields, rows) in tables.items()}
     with new_artifacts(files, directory=output):
         pass
 
 
-def report(database: Path, names: list[str], threshold: Decimal, *, paired: bool, allow_partial: bool,
+def report(database: Path, names: list[str], threshold: Decimal | None, *, paired: bool, allow_partial: bool,
            include_text: bool, output: Path | None) -> None:
     if len(names) != len(set(names)):
         raise ValueError("Select each experiment once.")

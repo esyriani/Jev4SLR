@@ -1,9 +1,11 @@
 import math
 from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 
-from jev_screening.evaluation import Confusion, classify, decide, metrics
+from jev_screening.evaluation import Confusion, choice_confidence, classify, confidence_tolerance, decide, decide_categorical, metrics
+from jev_screening.screening import FOUR_CHOICE_CRITERIA
 
 
 @pytest.mark.parametrize("p,tau,expected,binary,screening", [
@@ -32,6 +34,58 @@ def test_adjacent_float_probabilities_are_distinct_at_boundary(p, expected):
     assert decide(p, 0.6).screening_decision == expected
 
 
+@pytest.mark.parametrize("p", ["0", ".17", ".5", ".8", "1"])
+def test_generalized_choice_confidence_matches_binary_margin(p):
+    include = Decimal(p)
+    assert choice_confidence({"INCLUDE": include, "EXCLUDE": 1 - include}) == decide(p, 0).derived_confidence
+
+
+@pytest.mark.parametrize("choice,values,threshold,confidence,expected,reason", [
+    ("INCLUDE", (".40", ".20", ".25", ".15"), None, Fraction(1, 5), "INCLUDE", None),
+    ("EXCLUDE", (".20", ".40", ".25", ".15"), None, Fraction(1, 5), "EXCLUDE", None),
+    ("MAYBE_INCLUDE", ("0", "0", "1", "0"), "1", Fraction(1), "UK", "NATIVE_MAYBE_INCLUDE"),
+    ("MAYBE_EXCLUDE", ("0", "0", "0", "1"), "1", Fraction(1), "UK", "NATIVE_MAYBE_EXCLUDE"),
+    ("INCLUDE", (".40", ".20", ".25", ".15"), ".21", Fraction(1, 5), "UK", "LOW_CONFIDENCE_INCLUDE"),
+    ("EXCLUDE", (".20", ".40", ".25", ".15"), ".21", Fraction(1, 5), "UK", "LOW_CONFIDENCE_EXCLUDE"),
+    ("INCLUDE", (".40", ".20", ".25", ".15"), ".20", Fraction(1, 5), "INCLUDE", None),
+    ("EXCLUDE", (".25", ".25", ".25", ".25"), "0", Fraction(0), "EXCLUDE", None),
+    ("MAYBE_EXCLUDE", (".40", ".10", ".10", ".40"), None, Fraction(1, 5), "UK", "NATIVE_MAYBE_EXCLUDE"),
+    ("INCLUDE", ("1", "0", "0", "0"), "1", Fraction(1), "INCLUDE", None),
+    ("EXCLUDE", (".1", ".6", ".1", ".2"), ".46666666666666666666666666667", Fraction(7, 15), "UK", "LOW_CONFIDENCE_EXCLUDE"),
+])
+def test_four_way_categorical_decisions(choice, values, threshold, confidence, expected, reason):
+    distribution = dict(zip(FOUR_CHOICE_CRITERIA, map(Decimal, values)))
+    decision, exact = decide_categorical(choice, distribution, None if threshold is None else Decimal(threshold))
+    assert exact == confidence == choice_confidence(distribution)
+    assert decision.binary_decision is None
+    assert (decision.screening_decision, decision.abstention_reason) == (expected, reason)
+
+
+@pytest.mark.parametrize("choice,values", [
+    ("EXCLUDE", (".4", ".2", ".2", ".2")),
+    ("OTHER", (".25", ".25", ".25", ".25")),
+    ("INCLUDE", (".4", ".2", ".2", ".3")),
+    ("INCLUDE", (".4", ".2", ".4", "-.01")),
+    ("INCLUDE", (".245", ".245", ".245", ".245")),
+    ("INCLUDE", (".4", ".6")),
+])
+def test_four_way_rejects_invalid_native_distribution(choice, values):
+    with pytest.raises(ValueError):
+        decide_categorical(choice, dict(zip(FOUR_CHOICE_CRITERIA, map(Decimal, values))), None)
+
+
+@pytest.mark.parametrize("threshold", ["NaN", "-.01", "1.01"])
+def test_invalid_four_way_threshold_is_rejected_for_native_maybes(threshold):
+    distribution = dict(zip(FOUR_CHOICE_CRITERIA, map(Decimal, ("0", "0", "1", "0"))))
+    with pytest.raises(ValueError, match="confidence_threshold"):
+        decide_categorical("MAYBE_INCLUDE", distribution, Decimal(threshold))
+
+
+def test_choice_confidence_rounding_tolerances():
+    assert confidence_tolerance(2) == Fraction(15, 1000)
+    assert confidence_tolerance(4) == Fraction(7, 600)
+
+
 @pytest.mark.parametrize("value", [None, True, "invalid", float("inf"), Decimal("NaN"), -0.01, 1.01])
 def test_invalid_probabilities_and_thresholds(value):
     with pytest.raises(ValueError, match="probability_include"):
@@ -52,10 +106,11 @@ def test_confusion_categories(reference, decision, category):
 def test_confusion_fixture_and_all_metrics():
     matrix = Confusion(8, 12, 3, 2, uk_pos=2, uk_neg=3)
     assert matrix.counts() == {"N": 30, "N_classified": 25, "TP": 8, "TN": 12, "FP": 3, "FN": 2,
-                               "UK": 5, "UK_POS": 2, "UK_NEG": 3}
+                               "UK": 5, "UK_POS": 2, "UK_NEG": 3, "N_positive": 12, "N_negative": 18}
     assert metrics(matrix) == pytest.approx({
         "MCC": 90 / math.sqrt(23100), "balanced_accuracy": 0.8, "precision": 8 / 11, "recall": 0.8,
         "specificity": 0.8, "NPV": 12 / 14, "workload": 16 / 30, "abstention_rate": 5 / 30, "coverage": 25 / 30,
+        "retention_recall": 10 / 12,
     })
     classified_only = metrics(Confusion(8, 12, 3, 2))
     assert {k: metrics(matrix)[k] for k in ("MCC", "balanced_accuracy", "precision", "recall", "specificity", "NPV")} == {
@@ -79,4 +134,6 @@ def test_no_evaluated_and_all_unknown_populations():
     assert all(value is None for value in metrics(Confusion()).values())
     result = metrics(Confusion(uk_pos=2, uk_neg=3))
     assert result == {"MCC": None, "balanced_accuracy": None, "precision": None, "recall": None,
-                      "specificity": None, "NPV": None, "workload": 1, "abstention_rate": 1, "coverage": 0}
+                      "specificity": None, "NPV": None, "workload": 1, "abstention_rate": 1, "coverage": 0,
+                      "retention_recall": 1}
+    assert metrics(Confusion(tn=1, uk_neg=1))["retention_recall"] is None

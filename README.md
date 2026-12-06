@@ -48,7 +48,7 @@ To prepare the sample on a fresh snapshot, run these once with a new output path
 & $python -m jev_screening register-prompt --dataset TRUSTSE --prompt COT --original data/trustse_COT.txt --protocol data/trustse_COT_jev.txt
 ~~~
 
-The prepared TRUSTSE sample has 15 INCLUDE and 15 EXCLUDE references. Both E01 and E02 use this same sample. The current snapshot has 451 labeled articles. Missing abstracts exclude 21, leaving 430 eligible. The historical 530 IDs per prompt have no verified mapping to this snapshot. Balancing supports diagnostic development and changes the observed prevalence. See the [TRUSTSE population audit](docs/design-decisions.md#sampling-and-resumption).
+The prepared TRUSTSE sample has 15 INCLUDE and 15 EXCLUDE references. E01, E02, and E03 use this same sample. The current snapshot has 451 labeled articles. Missing abstracts exclude 21, leaving 430 eligible. The historical 530 IDs per prompt have no verified mapping to this snapshot. See the [TRUSTSE population audit](docs/design-decisions.md#sampling-and-resumption).
 
 ## Screen one article
 
@@ -84,22 +84,37 @@ The runner processes one request at a time and commits each completed attempt. R
 
 The prediction export includes the backend, selected attempt, attempt count, status, and local human screening label. Export MockJev and OpenRouter experiments separately. Raw request and response evidence stays in SQLite for experiments and in JSON for single-article runs. Keep data, credentials, and results out of Git.
 
-## Evaluate stored predictions
+### Reproduce the E03 plan
 
-Evaluation is offline and reads accepted predictions from SQLite. Use M01 for a synthetic workflow check. The E01 and E02 comparison requires completed OpenRouter predictions from both plans.
+Validate E03 against the existing sample and COT prompt. Compare the saved prompt hash, sample membership, and model with E01 and E02 before an authorized live run. Resume sends requests only for articles eligible under the saved attempt budget.
 
 ~~~powershell
-& $python -m jev_screening evaluate --experiment M01 --confidence-threshold 0.6 --output results/evaluation/mock-m01-0p6
-& $python -m jev_screening compare --experiments E01 E02 --confidence-threshold 0.6 --output results/evaluation/live-0p6
+& $python -m jev_screening run --name E03 --dataset TRUSTSE --prompt COT --sample $sample --model typesafe/jev-1.14 --primitive choice --choice-options 4 --dry-run
+& $python -m jev_screening resume --name E03
 ~~~
 
-For Noul and binary Choice, evaluation uses `P(INCLUDE) >= 0.5` and derived confidence `abs(2 * P(INCLUDE) - 1)`. Confidence strictly below the cutoff produces `UK`. The default cutoff is `0.0`. Four-way Choice, including M02, is available through `export` with its native MAYBE labels. Its effectiveness policy is deferred to Increment 5.
+## Evaluate stored predictions
 
-Reports require complete predictions and human labels by default. Use `--allow-partial` for diagnostics. `N_unevaluated` counts distinct articles because missing references can overlap with prediction failures. Paired comparisons require the same backend, article IDs, and reference snapshot. Only pairs evaluated on both sides contribute to agreement counts.
+Evaluation is offline and reads accepted predictions from SQLite. Omitting `--confidence-threshold` uses the native category for four-way Choice and a zero cutoff for binary settings.
 
-An output directory contains `summary.csv` with confusion counts and metrics and `articles.csv` with one row per expected article. Article rows preserve the exact human label, its evaluation value, and the reference fingerprint. `compare` adds `paired.csv`. Use `--include-text` to include titles and abstracts in `articles.csv`. Undefined metrics appear as `N/A` in the terminal and blank fields in CSV.
+~~~powershell
+& $python -m jev_screening evaluate --experiment E03 --output results/evaluation/e03-native
+& $python -m jev_screening compare --experiments E01 E03 --output results/evaluation/e01-e03-native --include-text
+& $python -m jev_screening compare --experiments E02 E03 --output results/evaluation/e02-e03-native --include-text
+foreach ($tau in '0.0', '0.2', '0.4', '0.6', '0.8', '0.9') {
+    & $python -m jev_screening evaluate --experiment E01 --experiment E02 --experiment E03 --confidence-threshold $tau --output "results/evaluation/e03-tau-$tau"
+    & $python -m jev_screening compare --experiments E01 E03 --confidence-threshold $tau --output "results/evaluation/e01-e03-tau-$tau"
+    & $python -m jev_screening compare --experiments E02 E03 --confidence-threshold $tau --output "results/evaluation/e02-e03-tau-$tau"
+}
+~~~
 
-Binary classification scores are conditional on coverage. Read them alongside workload and abstention rate. The TRUSTSE sample is diagnostic and the mock responses are synthetic. See the [metric definitions](docs/design-decisions.md#offline-effectiveness-evaluation).
+For Noul and binary Choice, evaluation uses `P(INCLUDE) >= 0.5` and confidence `abs(2 * P(INCLUDE) - 1)`. Four-way Choice uses the native category and confidence `(p_max - 0.25) / 0.75`. Both MAYBE categories yield UK for further assessment. When a cutoff is supplied, a definite decision below it also becomes UK. Each UK row records the reason. Threshold zero reproduces native categorical screening.
+
+Reports require complete predictions and human labels by default. Use `--allow-partial` for diagnostics. Paired comparisons check article IDs, backend, prompt, model, and reference snapshot. The common outcomes are INCLUDE, EXCLUDE, and UK. Binary agreement is undefined when a four-way report is paired.
+
+An output directory contains `summary.csv`, `articles.csv`, `native-categories.csv`, and `confidence.csv`. Pairwise reports add `paired.csv`, `transitions.csv` stratified by human reference, and `baseline-errors.csv` for false positives and negatives from the first experiment. Use `--include-text` to include titles and abstracts in article-level and baseline error exports. Undefined metrics are blank in CSV.
+
+Recall measures classification among articles with a definite decision. Retention recall also counts human INCLUDE articles marked UK as retained. The 50% human INCLUDE prevalence is a property of the diagnostic sample. Treat the cutoff sweep as exploratory. See the [metric definitions and limitations](docs/design-decisions.md#offline-effectiveness-evaluation).
 
 ## Verify
 
@@ -107,4 +122,4 @@ Binary classification scores are conditional on coverage. Read them alongside wo
 & $python -m pytest -q
 ~~~
 
-Automated tests run offline. See [architecture](docs/architecture.md), [design decisions](docs/design-decisions.md), and [roadmap](docs/roadmap.md) for data boundaries, prompt adaptations, and scope.
+Tests run offline with MockJev and synthetic HTTP fixtures. See the [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md).

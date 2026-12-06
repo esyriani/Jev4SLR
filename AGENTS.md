@@ -7,5 +7,6 @@
 - Keep src/jev_screening/schema.sql as the final Jev schema. Initialize a research snapshot that has no Jev tables. Reject incompatible schema shapes. Omit migration chains, schema version trackers, and compatibility patches.
 - Reuse shared parsers, validators, and writers where their behavior matches. Remove unused implementations and obsolete documentation as part of a refactor. Keep dependencies minimal.
 - Keep documentation concise and runnable. Record decisions affecting research methodology, and obtain researcher approval for substantive changes beyond the active scope.
-- Use focused tests for external contracts, evidence integrity, retries, and resumption. Cover distinct failure modes and run existing tests when behavior changes. Keep automated tests offline with mocked HTTP.
+- Use MockJev for screening in automated tests. Use synthetic responses or mocked HTTP for transport error cases. Never call the real Jev API or use live credentials during tests. Keep authorized live experiments separate from the test suite.
+- Use focused tests for external contracts, evidence integrity, retries, and resumption. Cover distinct failure modes and run the full suite when behavior changes.
 - Execute live smoke tests and large-scale experiments only with explicit authorization. Keep credentials, private datasets, and experimental results out of Git.

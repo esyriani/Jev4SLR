@@ -19,7 +19,11 @@ def mock_openrouter(monkeypatch):
     handler = unexpected
 
     def client(**options):
-        options.setdefault("transport", httpx.MockTransport(handler))
+        transport = options.get("transport")
+        if transport is None:
+            options["transport"] = httpx.MockTransport(handler)
+        elif not isinstance(transport, httpx.MockTransport):
+            pytest.fail("Tests must use MockJev or an HTTPX mock transport.")
         return HTTP_CLIENT(**options)
 
     def install(replacement):

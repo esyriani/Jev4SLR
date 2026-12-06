@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import uuid4
 
-from . import client, datasets, evaluation, evaluation_reports, experiment_db, experiments, screening, storage
+from . import client, datasets, evaluation_reports, experiment_db, experiments, screening, storage
 from .execution import ScreeningSession
 
 
@@ -222,8 +222,8 @@ def main(argv: list[str] | None = None) -> int:
     evaluate.add_argument("--experiment", required=True, action="append", type=_nonblank, help="repeat to select multiple experiments")
     compare.add_argument("--experiments", required=True, nargs=2, type=_nonblank, metavar=("FIRST", "SECOND"))
     for command in (evaluate, compare):
-        command.add_argument("--confidence-threshold", type=_threshold, default=evaluation.DEFAULT_CONFIDENCE_THRESHOLD,
-                             help="minimum derived confidence (default: %(default)s)")
+        command.add_argument("--confidence-threshold", type=_threshold,
+                             help="minimum derived confidence (default: native categorical for four-way Choice, zero otherwise)")
         command.add_argument("--allow-partial", action="store_true", help="report incomplete experiments as partial")
         command.add_argument("--output", type=Path, help="new directory for evaluation CSVs")
         command.add_argument("--include-text", action="store_true", help="include titles and abstracts in articles.csv")

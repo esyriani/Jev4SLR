@@ -15,6 +15,7 @@
 - **Increment 1** provides credential-free dry runs, validated Noul and Choice calls, thresholds, and per-article CSV and JSON evidence. API errors produce failure records.
 - **Increment 2** prepares article and human reference CSVs with stable IDs, validates exact coverage and protocol text, and supports selecting an article by ID.
 - **Increment 3** persists the shared TRUSTSE sample, original and adapted COT prompts, and the E01 and E02 plans. It supports sequential execution, retry and resume, and paired CSV export. MockJev exercises the same workflow offline.
-- **Increment 4** evaluates Noul and binary Choice against human screening labels and exports confidence-based abstentions, confusion, metrics, and paired disagreements offline. Four-way Choice effectiveness policy is deferred to Increment 5.
+- **Increment 4** evaluates Noul and binary Choice against human screening labels and exports confidence-based abstentions, confusion, metrics, and paired disagreements offline.
+- **Increment 5A** adds native categorical and confidence-based four-way Choice evaluation on the fixed TRUSTSE sample. It records abstention reasons, retention recall, and reference-stratified transitions between primitives.
 
 Live runs require explicit authorization. The 19-review benchmark is reserved for the subsequent empirical study.
