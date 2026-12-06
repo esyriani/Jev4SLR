@@ -1,0 +1,227 @@
+import csv
+import hashlib
+import json
+from collections import Counter
+from decimal import Decimal
+
+import pytest
+
+from jev_screening import client, evaluation_reports as reports, experiment_db as store, experiments
+from jev_screening.cli import main
+
+LABELS = ("Included", "Excluded", "Excluded", "Included", "Included", "Excluded")
+
+
+@pytest.fixture
+def database(research_database, tmp_path):
+    protocol = tmp_path / "protocol.txt"
+    protocol.write_text("Apply the screening protocol.", encoding="utf-8")
+    with store.open_database(research_database) as db:
+        db.execute("INSERT INTO Dataset VALUES ('trust', 'TRUSTSE')")
+        db.executemany("INSERT INTO Articles VALUES (?, 'trust', ?, ?, ?, ?)",
+                       [(f"A{i}", f"Étude {i}", f"Abstract {i}", label, label) for i, label in enumerate(LABELS, 1)])
+        for sample, labels in (("shared", LABELS), ("other", LABELS[:5])):
+            with store.transaction(db):
+                store.register_sample(db, sample, [(f"A{i}", store.REFERENCE_LABELS[label])
+                                                   for i, label in enumerate(labels, 1)],
+                                      {"dataset": "TRUSTSE", "stratify_by": "screening", "actual_size": len(labels)})
+        store.register_prompt(db, "TRUSTSE", "COT", protocol, protocol)
+        for name, primitive, options, sample in (("N", "noul", 2, "shared"), ("B", "choice", 2, "shared"),
+                                                  ("F", "choice", 4, "shared"), ("other", "noul", 2, "other")):
+            experiments.prepare(db, experiments.Config(name, "TRUSTSE", sample, "COT", primitive=primitive,
+                                                       threshold=Decimal("0.99"), choice_options=options, backend="mock"))
+        for i, (noul, binary) in enumerate(zip((".95", ".05", ".8", ".2", ".75", ".5"),
+                                               (".95", ".1", ".1", ".1", ".7", ".7")), 1):
+            _attempt(db, "N", i, noul, native_noul=noul)
+            _attempt(db, "B", i, binary, native_choice="INCLUDE" if Decimal(binary) >= Decimal(".5") else "EXCLUDE",
+                     native_confidence={1: ".885", 2: ".7849"}.get(i))
+            _attempt(db, "F", i, ".10", exclude=".10", maybe_include=".70" if i % 2 else ".10",
+                     maybe_exclude=".10" if i % 2 else ".70", native_choice="MAYBE_INCLUDE" if i % 2 else "MAYBE_EXCLUDE")
+    return research_database
+
+
+def _attempt(db, experiment, index, include, *, exclude=None, native_noul=None, native_choice=None,
+             native_confidence=None, maybe_include=None, maybe_exclude=None):
+    db.execute("""INSERT INTO jev_attempts (experiment_id, article_id, attempt, timestamp_utc, status, request_json,
+        native_noul, native_choice, native_confidence, probability_include, probability_exclude,
+        probability_maybe_include, probability_maybe_exclude, predicted_decision)
+        VALUES (?, ?, 1, '2026-01-01', 'ok', x'7B7D', ?, ?, ?, ?, ?, ?, ?, 'EXCLUDE')""",
+        (experiment, f"A{index}", native_noul, native_choice, native_confidence, include,
+         exclude if exclude is not None else str(1 - Decimal(include)), maybe_include, maybe_exclude))
+
+
+def _command(database, verb, *args):
+    return main([verb, "--database", str(database), *args])
+
+
+def _csv(path):
+    with path.open(encoding="utf-8-sig", newline="") as file:
+        return list(csv.DictReader(file))
+
+
+def test_evaluate_preserves_rows_and_uses_fixed_boundary_for_both_primitives(database):
+    original = database.read_bytes()
+    with store.open_database(database, writable=False) as db:
+        binary = reports.evaluate(db, "B", Decimal(".6"))
+        noul = reports.evaluate(db, "N", Decimal(".6"))
+        baseline = reports.evaluate(db, "N", Decimal("0"))
+    assert database.read_bytes() == original
+    assert noul.summary["predictions_sha256"] == baseline.summary["predictions_sha256"]
+    assert noul.summary["references_sha256"] == baseline.summary["references_sha256"]
+    assert noul.summary["N"] == 6 and noul.summary["N_classified"] == 4
+    assert {k: noul.summary[k] for k in reports.CONFUSION_FIELDS} == {
+        "TP": 1, "TN": 1, "FP": 1, "FN": 1, "UK": 2, "UK_POS": 1, "UK_NEG": 1}
+    assert baseline.summary["UK"] == 0
+    assert noul.articles[0]["derived_confidence"] == binary.articles[0]["derived_confidence"] == Decimal("0.9")
+    assert noul.articles[0]["binary_decision"] == binary.articles[0]["binary_decision"] == "INCLUDE"
+    assert binary.articles[0]["confidence_discrepancy"] is False
+    assert binary.articles[0]["native_confidence_gap"] == Decimal(".015")
+    assert binary.articles[1]["confidence_discrepancy"] is True
+    assert binary.articles[1]["native_confidence_gap"] == Decimal(".0151")
+    assert binary.articles[1]["probability_include"] == ".1"
+    assert binary.articles[1]["native_confidence"] == ".7849"
+    assert binary.articles[1]["confusion_category"] == "TN"
+    assert binary.articles[2]["native_confidence"] is None
+    assert binary.summary["N_confidence_discrepancies"] == 1
+
+
+def test_four_way_choice_cannot_be_evaluated_but_remains_exportable(database, tmp_path, capsys):
+    original = database.read_bytes()
+    with store.open_database(database, writable=False) as db:
+        with pytest.raises(ValueError, match="four-way Choice"):
+            reports.evaluate(db, "F", Decimal("0"))
+    output = tmp_path / "rejected"
+    for args in (("evaluate", "--experiment", "F"), ("compare", "--experiments", "N", "F")):
+        assert _command(database, *args, "--allow-partial", "--output", str(output)) == 1
+        assert "deferred to Increment 5" in capsys.readouterr().err
+        assert not output.exists()
+    raw = tmp_path / "raw.csv"
+    assert _command(database, "export", "--name", "F", "--output", str(raw)) == 0
+    rows = _csv(raw)
+    assert Counter(row["native_choice"] for row in rows) == {"MAYBE_INCLUDE": 3, "MAYBE_EXCLUDE": 3}
+    assert rows[0]["probability_maybe_include"] == rows[1]["probability_maybe_exclude"] == ".70"
+    assert database.read_bytes() == original
+
+
+def test_later_failed_attempt_does_not_supersede_accepted_prediction(database, tmp_path, monkeypatch):
+    with store.open_database(database) as db:
+        before = reports.evaluate(db, "N", Decimal(".6"))
+        db.execute("""INSERT INTO jev_attempts
+            (experiment_id, article_id, attempt, timestamp_utc, status, retryable, error_message, request_json)
+            VALUES ('N', 'A1', 2, '2026-01-02', 'error', 1, 'HTTP 503', x'7B7D')""")
+        after = reports.evaluate(db, "N", Decimal(".6"))
+        assert experiments.print_status(db, experiments.load_config(db, "N")) == (6, 0, 0)
+    assert before.summary == after.summary
+    first = after.articles[0]
+    assert (first["selected_attempt"], first["attempt_count"], first["confusion_category"]) == (1, 2, "TP")
+    monkeypatch.setattr(client, "submit", lambda *a, **k: pytest.fail("An accepted prediction was retried"))
+    assert _command(database, "resume", "--name", "N") == 0
+    raw = tmp_path / "raw.csv"
+    assert _command(database, "export", "--name", "N", "--output", str(raw)) == 0
+    row = _csv(raw)[0]
+    assert (row["status"], row["selected_attempt"], row["attempt_count"], row["native_noul"]) == ("ok", "1", "2", ".95")
+
+
+def test_reports_and_exports_refuse_mixed_backends(database, tmp_path, capsys):
+    with store.open_database(database) as db:
+        experiments.prepare(db, experiments.Config("L", "TRUSTSE", "shared", "COT"))
+        _attempt(db, "L", 1, ".95", native_noul=".95")
+        live = reports.evaluate(db, "L", Decimal("0"))
+        mock = reports.evaluate(db, "N", Decimal("0"))
+    assert live.articles[0]["backend"] == "openrouter" and mock.articles[0]["backend"] == "mock"
+    with pytest.raises(ValueError, match="MockJev and OpenRouter"):
+        reports.compare(live, mock)
+    output = tmp_path / "mixed"
+    for args in (("evaluate", "--experiment", "N", "--experiment", "L"), ("compare", "--experiments", "N", "L")):
+        assert _command(database, *args, "--allow-partial", "--output", str(output)) == 1
+        assert "MockJev and OpenRouter experiments require separate" in capsys.readouterr().err
+        assert not output.exists()
+    assert _command(database, "export", "--name", "N", "--name", "L", "--output", str(output)) == 1
+    assert "MockJev and OpenRouter experiments require separate" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_cli_export_comparison_has_valid_reference_pairs_without_network(database, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(client, "submit", lambda *a, **k: pytest.fail("Evaluation contacted the API"))
+    output = tmp_path / "comparison"
+    assert _command(database, "compare", "--experiments", "N", "B", "--confidence-threshold", "0.6",
+                    "--output", str(output), "--include-text") == 0
+    summary, articles, paired = [_csv(output / file) for file in ("summary.csv", "articles.csv", "paired.csv")]
+    assert len(summary) == 2 and len(articles) == 12 and len(paired) == 6
+    assert (output / "articles.csv").read_bytes().startswith(b"\xef\xbb\xbf")
+    assert articles[0]["title"] == "Étude 1" and articles[0]["abstract"] == "Abstract 1"
+    assert tuple(summary[0]) == reports.SUMMARY_FIELDS and tuple(paired[0]) == reports.PAIRED_FIELDS
+    snapshot = {f"A{i}": raw for i, raw in enumerate(LABELS, 1)}
+    canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode("ascii")
+    fingerprint = hashlib.sha256(canonical).hexdigest()
+    assert all(row["reference_source"] == "Articles.ScreenedDecision" and row["references_sha256"] == fingerprint
+               for row in summary + articles + paired)
+    assert all(row["backend"] == "mock" and row["reference_decision_raw"] == snapshot[row["article_id"]]
+               and row["reference_decision"] == store.REFERENCE_LABELS[row["reference_decision_raw"]]
+               for row in articles + paired)
+    assert all(row["selected_attempt"] == row["attempt_count"] == "1" for row in articles)
+    assert paired[2]["reference_decision"] == "EXCLUDE" and paired[2]["binary_agreement"] == "False"
+    assert paired[0]["binary_agreement"] == "True" and paired[0]["screening_agreement"] == "True"
+    printed = capsys.readouterr().out
+    assert "MockJev scores are synthetic" in printed
+    assert "Warning: Binary Choice confidence differences above 0.015" in printed
+    original = (output / "paired.csv").read_bytes()
+    assert _command(database, "compare", "--experiments", "N", "B", "--output", str(output)) == 1
+    assert (output / "paired.csv").read_bytes() == original
+
+
+def test_partial_evaluation_distinguishes_failed_pending_invalid_and_reference_errors(database, tmp_path, capsys):
+    with store.open_database(database) as db:
+        db.execute("DELETE FROM jev_attempts WHERE experiment_id = 'N' AND article_id = 'A1'")
+        db.execute("UPDATE jev_attempts SET status = 'error', predicted_decision = NULL, error_message = 'HTTP 400' "
+                   "WHERE experiment_id = 'N' AND article_id = 'A2'")
+        db.execute("UPDATE jev_attempts SET native_noul = 'NaN' WHERE experiment_id = 'N' AND article_id = 'A3'")
+        db.execute("UPDATE Articles SET ScreenedDecision = NULL WHERE Key IN ('A2', 'A4')")
+    output = tmp_path / "partial"
+    args = ("--experiment", "N", "--output", str(output))
+    assert _command(database, "evaluate", *args) == 1
+    assert not output.exists()
+    error = capsys.readouterr().err
+    assert "2/6 evaluated, 4 distinct unevaluated articles" in error
+    assert "1 failed, 1 pending, 1 invalid, 2 missing or invalid references, counts may overlap" in error
+    assert _command(database, "evaluate", *args, "--allow-partial") == 0
+    row, = _csv(output / "summary.csv")
+    assert row["evaluation_status"] == "partial" and row["N"] == "2"
+    assert int(row["N_expected"]) == int(row["N"]) + int(row["N_unevaluated"]) == 6
+    assert row["N_missing_reference"] == "2" and row["N_unevaluated"] == "4"
+    printed = capsys.readouterr().out
+    assert row["MCC"] == "" and "N/A" in printed
+    assert "N_missing_reference can overlap" in printed
+    details = _csv(output / "articles.csv")
+    assert "title" not in details[0]
+    assert [row["evaluation_status"] for row in details[:4]] == ["pending", "failed", "invalid", "missing_reference"]
+    assert all(not row["confusion_category"] and not row["screening_decision"] for row in details[:4])
+    assert details[1]["error_message"].startswith("HTTP 400")
+    assert details[1]["reference_decision_raw"] == details[3]["reference_decision_raw"] == ""
+    assert all(detail["references_sha256"] == row["references_sha256"] for detail in details)
+
+
+def test_compare_requires_matching_article_ids_even_when_partial_evaluation_allowed(database, capsys):
+    assert _command(database, "compare", "--experiments", "N", "other", "--allow-partial") == 1
+    assert "exactly the same article IDs" in capsys.readouterr().err
+
+
+def test_paired_counts_cover_disagreement_correctness_and_unknowns():
+    pairs = [("INCLUDE", "INCLUDE"), ("EXCLUDE", "EXCLUDE"), ("INCLUDE", "EXCLUDE"), ("EXCLUDE", "INCLUDE"),
+             ("UK", "UK"), ("UK", "INCLUDE"), ("INCLUDE", "UK")]
+    def make(side):
+        return reports.Report({"backend": "mock"}, [
+            dict(article_id=str(i), reference_decision="INCLUDE", reference_decision_raw="Included",
+                 reference_source="Articles.ScreenedDecision", references_sha256="shared", evaluation_status="evaluated",
+                 binary_decision=pair[side] if pair[side] != "UK" else "INCLUDE", screening_decision=pair[side])
+            for i, pair in enumerate(pairs)
+        ])
+    left, right = make(0), make(1)
+    assert reports.compare(left, right).counts == {
+        "same_binary": 5, "different_binary": 2, "same_screening": 3, "different_screening": 4,
+        "both_correct": 1, "both_incorrect": 1, "only_first_correct": 1, "only_second_correct": 1,
+        "both_uk": 1, "only_first_uk": 1, "only_second_uk": 1, "not_evaluated": 0,
+    }
+    right.articles[-1]["reference_decision_raw"] = "Excluded"
+    with pytest.raises(ValueError, match="incompatible human references"):
+        reports.compare(left, right)

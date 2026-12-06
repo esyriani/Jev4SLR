@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+.env*
+!.env.example
+/data/
+/datasets/
+/results/
+/promptsr/
+*.csv
+request.json
+response.json
+*.jev-lock

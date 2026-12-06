@@ -1,0 +1,10 @@
+# Architecture
+
+- **Research data** reads the PromptSR SQLite snapshot and shares dataset lookup and human-label mapping across the sampler and reference exporter. Article CSVs and reference CSVs have separate schemas.
+- **Screening** builds Decisions payloads from the title, abstract, and protocol. It validates native Noul and Choice answers and derives the binary threshold decision.
+- **Execution** selects OpenRouter or MockJev and passes both through the same HTTP response parser. One outcome representation supplies response metadata, prediction fields, and error status to both output paths.
+- **Storage** writes exclusive CSV and JSON bundles. A failed multi-file write removes the files created by that write.
+- **Experiments** use the five tables in [schema.sql](../src/jev_screening/schema.sql). The runner records each attempt, serializes execution per database, and checks the plan fingerprint on resume. Status and export use the accepted success for each article, with the latest attempt as a status fallback.
+- **Evaluation** reads a consistent SQLite snapshot and reuses the experiment and reference lookups. Pure confidence, confusion, and metric functions evaluate Noul and binary Choice. CSV reports preserve the exact human labels and their fingerprint.
+
+The SQLite research tables and the Jev schema coexist. The schema is applied only when the database has no Jev objects. Experiment planning reads article text and the registered prompt. Reference labels are accessed during sample preparation or export.

@@ -1,0 +1,279 @@
+"""Plan, execute, and export a sequential experiment on a registered sample."""
+
+import hashlib
+import json
+import math
+import sqlite3
+from collections import Counter
+from collections.abc import Iterable
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass, replace
+from decimal import Decimal
+from pathlib import Path
+from time import perf_counter, sleep
+
+from . import client, experiment_db as store, screening
+from .execution import Outcome, ScreeningSession
+from .research import reference_label
+from .storage import csv_bytes, new_artifacts
+
+DEFAULT_MAX_ATTEMPTS = 3
+EXPORT_FIELDS = (
+    "experiment_id", "dataset", "sample_id", "article_id", "prompt", "model", "primitive",
+    "probability_include", "probability_exclude", "native_choice", "native_confidence", "threshold",
+    "predicted_decision", "reference_decision", "latency_ms", "input_tokens", "output_tokens", "cost_usd",
+    "status", "error_message", "model_returned", "native_noul", "timestamp_utc", "selected_attempt",
+    "attempt_count", "backend",
+    "probability_maybe_include", "probability_maybe_exclude",
+)
+ATTEMPT_FIELDS = (
+    "status", "retryable", "error_message", "http_status", "model_returned", "response_id", "provider",
+    "native_noul", "native_choice", "native_confidence", "probability_include", "probability_exclude",
+    "predicted_decision", "probability_maybe_include", "probability_maybe_exclude", "latency_ms",
+    "input_tokens", "output_tokens", "cost_usd", "response_json",
+)
+
+
+@dataclass(frozen=True)
+class Config:
+    name: str
+    dataset: str
+    sample: str
+    prompt: str
+    model: str = client.DEFAULT_MODEL
+    primitive: str = "noul"
+    threshold: Decimal = screening.DEFAULT_THRESHOLD
+    timeout: float = client.DEFAULT_TIMEOUT
+    max_attempts: int = DEFAULT_MAX_ATTEMPTS
+    backend: str = "openrouter"
+    choice_options: int = 2
+
+
+@dataclass(frozen=True)
+class Plan:
+    config: Config
+    requests: dict[str, bytes]
+    fingerprint: str
+
+
+def load_config(db: sqlite3.Connection, name: str) -> Config:
+    row = db.execute("""SELECT e.*, d.Name AS dataset, p.prompt_id FROM jev_experiments e
+        JOIN jev_samples s ON s.sample_id = e.sample_id JOIN Dataset d ON d.DatasetID = s.dataset_id
+        JOIN jev_prompts p ON p.prompt_key = e.prompt_key WHERE e.experiment_id = ?""", (name,)).fetchone()
+    if row is None:
+        raise ValueError(f"Unknown experiment {name!r}.")
+    return Config(name, row["dataset"], row["sample_id"], row["prompt_id"], row["model"], row["primitive"],
+                  Decimal(row["threshold"]), row["timeout_seconds"], row["max_attempts"], row["backend"],
+                  row["choice_options"])
+
+
+def require_same_backend(backends: Iterable[str]) -> None:
+    if len(set(backends)) > 1:
+        raise ValueError("MockJev and OpenRouter experiments require separate exports and evaluation reports.")
+
+
+def prepare(db: sqlite3.Connection, config: Config) -> Plan:
+    if not all(value.strip() for value in (config.name, config.dataset, config.sample, config.prompt)):
+        raise ValueError("Experiment, dataset, sample, and prompt identifiers must contain text.")
+    if not client.VERSIONED_MODEL.fullmatch(config.model) or config.primitive not in screening.PRIMITIVES:
+        raise ValueError("Use a versioned Jev model and the noul or choice primitive.")
+    if config.backend not in ("openrouter", "mock") or config.choice_options not in (2, 4):
+        raise ValueError("Invalid backend or number of Choice options.")
+    if config.primitive == "noul" and config.choice_options != 2:
+        raise ValueError("Four options are only supported for Choice.")
+    if not config.threshold.is_finite() or not 0 <= config.threshold <= 1:
+        raise ValueError("Threshold must be between 0 and 1.")
+    if not math.isfinite(config.timeout) or config.timeout <= 0 or config.max_attempts < 1:
+        raise ValueError("Timeout and maximum attempts must be positive.")
+
+    with store.transaction(db):
+        sample = store.sample_record(db, config.sample)
+        if config.dataset.casefold() != sample["dataset"].casefold():
+            raise ValueError(f"Sample {config.sample!r} belongs to {sample['dataset']!r}, not {config.dataset!r}.")
+        config = replace(config, dataset=sample["dataset"], timeout=float(config.timeout))
+        prompt = store.read_prompt(db, sample["dataset_id"], config.prompt)
+        members = db.execute("""SELECT m.article_id, m.ordinal, a.DatasetID, a.Title, a.Abstract
+            FROM jev_sample_articles m LEFT JOIN Articles a ON a.Key = m.article_id
+            WHERE m.sample_id = ? ORDER BY m.ordinal""", (config.sample,)).fetchall()
+        if not members or len(members) != json.loads(sample["metadata_json"])["actual_size"]:
+            raise ValueError(f"Sample {config.sample!r} has an invalid membership count.")
+        requests = {}
+        for row in members:
+            if row["DatasetID"] != sample["dataset_id"]:
+                raise ValueError(f"Article {row['article_id']!r} no longer belongs to the sample dataset.")
+            title, abstract = row["Title"], row["Abstract"]
+            if not title or not title.strip() or not abstract or not abstract.strip():
+                raise ValueError(f"Article {row['article_id']!r} must have a title and an abstract.")
+            payload = screening.build_request(title=title, abstract=abstract, instructions=prompt["instructions"],
+                                              primitive=config.primitive, model=config.model,
+                                              choice_options=config.choice_options)
+            requests[row["article_id"]] = screening.encode_request(payload)
+        provenance = {
+            "config": asdict(config), "prompt_sha256": prompt["adapted_sha256"],
+            "requests": [(row["ordinal"], row["article_id"],
+                          hashlib.sha256(requests[row["article_id"]]).hexdigest()) for row in members],
+        }
+        fingerprint = hashlib.sha256(json.dumps(provenance, default=str, sort_keys=True).encode()).hexdigest()
+        saved = db.execute("SELECT input_sha256, prompt_key FROM jev_experiments WHERE experiment_id = ?",
+                           (config.name,)).fetchone()
+        if saved is None:
+            db.execute("""INSERT INTO jev_experiments
+                (experiment_id, sample_id, prompt_key, model, primitive, threshold, timeout_seconds,
+                 max_attempts, input_sha256, created_utc, backend, choice_options)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (config.name, config.sample, prompt["prompt_key"], config.model, config.primitive,
+                        str(config.threshold), config.timeout, config.max_attempts, fingerprint, store.utc_now(),
+                        config.backend, config.choice_options))
+        elif tuple(saved) != (fingerprint, prompt["prompt_key"]) or load_config(db, config.name) != config:
+            raise ValueError(f"Experiment {config.name!r} has changed configuration, sample, articles, or prompt.")
+    return Plan(config, requests, fingerprint)
+
+
+@contextmanager
+def execution_lock(database: Path):
+    # A separate SQLite file supplies a process-scoped lock without blocking status or export reads.
+    lock_path = database.resolve().with_name(database.name + ".jev-lock")
+    with closing(sqlite3.connect(lock_path, timeout=0, isolation_level=None)) as lock:
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as exc:
+            raise ValueError(f"Cannot acquire the experiment execution lock: {exc}") from exc
+        yield
+
+
+def selected_attempts(db: sqlite3.Connection, name: str) -> dict[str, sqlite3.Row]:
+    """Use the accepted success, or the newest attempt if there is no success."""
+    return {row["article_id"]: row for row in db.execute("""
+        SELECT a.*, (
+            SELECT COUNT(*) FROM jev_attempts b
+            WHERE b.experiment_id = a.experiment_id AND b.article_id = a.article_id
+        ) AS attempt_count FROM jev_attempts a
+        WHERE a.experiment_id = ? AND a.attempt = (
+            SELECT COALESCE(MAX(CASE WHEN b.status = 'ok' THEN b.attempt END), MAX(b.attempt))
+            FROM jev_attempts b
+            WHERE b.experiment_id = a.experiment_id AND b.article_id = a.article_id
+        )""", (name,))}
+
+
+def print_status(db: sqlite3.Connection, config: Config, *, elapsed: float | None = None) -> tuple[int, int, int]:
+    sample_size = db.execute("SELECT count(*) FROM jev_sample_articles WHERE sample_id = ?",
+                             (config.sample,)).fetchone()[0]
+    counts = Counter(row["status"] for row in selected_attempts(db, config.name).values())
+    ok, failed = counts["ok"], counts["error"]
+    remaining = sample_size - ok - failed
+    print(f"{config.name} | {config.dataset} / {config.prompt} | {config.primitive} | {config.model} | "
+          f"{config.backend} | sample {config.sample} ({sample_size})", flush=True)
+    timing = f" | elapsed {elapsed:.1f}s" if elapsed is not None else ""
+    print(f"Successful {ok}, failed {failed}, remaining {remaining}{timing}", flush=True)
+    return ok, failed, remaining
+
+
+def print_usage(db: sqlite3.Connection, name: str) -> None:
+    rows = db.execute("SELECT input_tokens, output_tokens, cost_usd FROM jev_attempts WHERE experiment_id = ?",
+                      (name,)).fetchall()
+    totals = []
+    for index, label in enumerate(("input tokens", "output tokens", "USD")):
+        values = [row[index] for row in rows if row[index] is not None]
+        if values:
+            totals.append(f"{sum(Decimal(value) for value in values)} {label}")
+    if totals:
+        print("Recorded API usage across attempts: " + ", ".join(totals))
+
+
+def _start_attempt(db: sqlite3.Connection, name: str, article: str, attempt: int, request: bytes) -> None:
+    db.execute("""INSERT INTO jev_attempts
+        (experiment_id, article_id, attempt, timestamp_utc, status, request_json) VALUES (?, ?, ?, ?, 'running', ?)""",
+        (name, article, attempt, store.utc_now(), request))
+
+
+def _finish_attempt(db: sqlite3.Connection, name: str, article: str, attempt: int, outcome: Outcome) -> None:
+    record = outcome.record()
+    record.update(predicted_decision=record.get("decision"), response_json=outcome.exchange.response_json,
+                  retryable=int(outcome.error is not None and outcome.exchange.retryable))
+    values = [record.get(field) for field in ATTEMPT_FIELDS]
+    arguments = tuple(str(value) if isinstance(value, Decimal) else value for value in values)
+    assignments = ", ".join(f"{field} = ?" for field in ATTEMPT_FIELDS)
+    updated = db.execute(f"UPDATE jev_attempts SET {assignments} "
+                         "WHERE experiment_id = ? AND article_id = ? AND attempt = ? AND status = 'running'",
+                         (*arguments, name, article, attempt))
+    if updated.rowcount != 1:
+        raise ValueError("The active attempt changed before the response could be recorded.")
+
+
+def dry_run(db: sqlite3.Connection, plan: Plan) -> None:
+    config = plan.config
+    previous = selected_attempts(db, config.name)
+    eligible = sum(_can_attempt(previous.get(article), config.max_attempts) for article in plan.requests)
+    print_status(db, config)
+    print(f"Dry run validated {len(plan.requests)} requests, {eligible} eligible for execution.")
+    print(f"Input SHA-256: {plan.fingerprint}")
+
+
+def _can_attempt(previous: sqlite3.Row | None, limit: int) -> bool:
+    return previous is None or (previous["attempt"] < limit and
+                                (previous["status"] == "running" or
+                                 (previous["status"] == "error" and bool(previous["retryable"]))))
+
+
+def execute(db: sqlite3.Connection, database: Path, config: Config) -> int:
+    started = perf_counter()
+    with execution_lock(database):
+        plan = prepare(db, config)
+        config = plan.config
+        db.execute("""UPDATE jev_attempts SET status = 'error', retryable = 1,
+                      error_message = 'Interrupted before a response was persisted.'
+                      WHERE experiment_id = ? AND status = 'running'""", (config.name,))
+        previous = selected_attempts(db, config.name)
+        print_status(db, config)
+        session = ScreeningSession(mock=config.backend == "mock")
+        if any(_can_attempt(previous.get(article), config.max_attempts) for article in plan.requests):
+            session.require_credentials()
+            session.check_inputs(plan.requests.values())
+        stopped = False
+        for article, request in plan.requests.items():
+            last = previous.get(article)
+            if not _can_attempt(last, config.max_attempts):
+                continue
+            start_at = 1 if last is None else last["attempt"] + 1
+            for attempt in range(start_at, config.max_attempts + 1):
+                _start_attempt(db, config.name, article, attempt, request)
+                outcome = session.submit(request, model=config.model, primitive=config.primitive,
+                                         threshold=config.threshold, timeout=config.timeout,
+                                         choice_options=config.choice_options)
+                _finish_attempt(db, config.name, article, attempt, outcome)
+                print_status(db, config, elapsed=perf_counter() - started)
+                if outcome.exchange.http_status in (401, 402, 403):
+                    print(f"Stopped after {outcome.error} Remaining articles can be resumed.")
+                    stopped = True
+                if stopped or outcome.error is None or not outcome.exchange.retryable or attempt == config.max_attempts:
+                    break
+                sleep(2 ** min(attempt - 1, 3))
+            if stopped:
+                break
+        _, failed, remaining = print_status(db, config, elapsed=perf_counter() - started)
+        print_usage(db, config.name)
+    return 1 if failed or remaining else 0
+
+
+def export_results(db: sqlite3.Connection, names: list[str], output: Path) -> int:
+    if len(set(names)) != len(names):
+        raise ValueError("Choose each experiment once for export.")
+    configs = [load_config(db, name) for name in names]
+    require_same_backend(config.backend for config in configs)
+    rows = []
+    for config in configs:
+        # Validate the current inputs against the experiment before joining local human labels.
+        prepare(db, config)
+        selected = selected_attempts(db, config.name)
+        for article in store.sample_references(db, config.sample):
+            article_id = article["article_id"]
+            reference = reference_label(article_id, article["ScreenedDecision"], "screening")
+            attempt = selected.get(article_id)
+            row = dict(attempt) if attempt is not None else {"status": "pending", "attempt_count": 0}
+            row.update(experiment_id=config.name, dataset=config.dataset, sample_id=config.sample, article_id=article_id,
+                       prompt=config.prompt, model=config.model, primitive=config.primitive, threshold=config.threshold,
+                       reference_decision=reference, selected_attempt=row.get("attempt"), backend=config.backend)
+            rows.append(row)
+    with new_artifacts({output: csv_bytes(EXPORT_FIELDS, ([row.get(field) for field in EXPORT_FIELDS] for row in rows))}):
+        pass
+    return len(rows)

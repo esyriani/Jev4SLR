@@ -1,0 +1,238 @@
+"""Select a balanced diagnostic sample from confusion outcomes or human decisions."""
+
+import argparse
+import csv
+import hashlib
+import json
+import os
+import platform
+import random
+import sqlite3
+import sys
+from pathlib import Path
+
+from jev_screening import experiment_db
+from jev_screening.datasets import REFERENCES_COLUMNS, read_csv_snapshot
+from jev_screening.research import DECISION_COLUMNS, REFERENCE_LABELS, read_reference_rows, reference_label
+from jev_screening.storage import csv_bytes, new_artifacts
+
+CATEGORIES = ("TP", "TN", "FP", "FN", "UK")
+CSV_FIELDS = ("Prompt", "Dataset", "Article", "Decision")
+ALGORITHM_ID = "balanced-stratified-random-v1"
+
+
+def read_population(source: Path, prompt: str, dataset: str) -> tuple[dict[str, list[str]], str]:
+    """Filter source records and group unique article IDs, retaining the source digest."""
+    decisions = {}
+    with read_csv_snapshot(source) as (reader, digest):
+        header = reader.fieldnames or []
+        missing = [field for field in CSV_FIELDS if field not in header]
+        if missing:
+            raise ValueError(f"Missing required CSV columns: {', '.join(missing)}.")
+        if len(header) != len(set(header)):
+            raise ValueError("Input CSV contains duplicate column names.")
+
+        for row in reader:
+            if row["Prompt"] != prompt or row["Dataset"] != dataset:
+                continue
+            article = row["Article"]
+            if not article or not article.strip():
+                raise ValueError(f"Missing Article identifier on CSV line {reader.line_num}.")
+            decision = row["Decision"]
+            if decision not in CATEGORIES:
+                raise ValueError(f"Invalid Decision {decision!r} on CSV line {reader.line_num}. "
+                                 f"Expected one of {', '.join(CATEGORIES)}.")
+
+            previous = decisions.setdefault(article, decision)
+            if previous != decision:
+                raise ValueError(f"Conflicting decisions for Article {article!r} on CSV line "
+                                 f"{reader.line_num}: {previous} and {decision}.")
+
+    if not decisions:
+        raise ValueError(f"No articles match Prompt {prompt!r} and Dataset {dataset!r}. "
+                         "Maximum available sample size is 0.")
+
+    groups = {category: [] for category in CATEGORIES}
+    for article, decision in decisions.items():
+        groups[decision].append(article)
+    return groups, digest
+
+
+def read_reference_population(source: Path, dataset: str, basis: str, *,
+                              require_complete_text: bool = False) -> tuple[dict[str, list[str]], dict]:
+    rows = read_reference_rows(source, dataset, basis, with_text=require_complete_text)
+    groups = {category: [] for category in REFERENCE_LABELS.values()}
+    missing = 0
+    incomplete_text = 0
+    for article_id, row in rows.items():
+        decision = row["label"]
+        if decision is None or (isinstance(decision, str) and not decision.strip()):
+            missing += 1
+            continue
+        label = reference_label(article_id, decision, basis)
+        if require_complete_text and any(not (row[field] or "").strip() for field in ("Title", "Abstract")):
+            incomplete_text += 1
+            continue
+        groups[label].append(article_id)
+
+    # Hash the SQLite snapshot in chunks so the database size does not drive memory use.
+    digest = hashlib.sha256()
+    with source.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    metadata = {
+        "source_sha256": digest.hexdigest(), "stratify_by": basis, "decision_column": DECISION_COLUMNS[basis],
+        "unlabeled_articles": missing,
+    }
+    if require_complete_text:
+        metadata.update(require_complete_text=True, incomplete_text_articles=incomplete_text)
+    return groups, metadata
+
+
+def allocate_sample(available: dict[str, int], size: int, rng: random.Random) -> dict[str, int]:
+    """Assign each slot to a least-filled category with spare capacity."""
+    if size <= 0:
+        raise ValueError("Sample size must be a positive integer.")
+    maximum = sum(available.values())
+    if size > maximum:
+        raise ValueError(f"Requested sample size {size} exceeds the maximum available sample size "
+                         f"of {maximum} unique articles.")
+
+    selected = dict.fromkeys(available, 0)
+    for _ in range(size):
+        remaining = [category for category in available if selected[category] < available[category]]
+        smallest = min(selected[category] for category in remaining)
+        tied = [category for category in remaining if selected[category] == smallest]
+        selected[rng.choice(tied)] += 1
+    return selected
+
+
+def select_articles(groups: dict[str, list[str]], allocation: dict[str, int],
+                    rng: random.Random) -> list[tuple[str, str]]:
+    sample = []
+    for category, candidates in groups.items():
+        articles = rng.sample(sorted(candidates), allocation[category])
+        sample.extend((article, category) for article in articles)
+    rng.shuffle(sample)
+    return sample
+
+
+def print_summary(metadata: dict, output: Path, metadata_path: Path) -> None:
+    if "prompt" in metadata:
+        print(f"Prompt: {metadata['prompt']}")
+    else:
+        print(f"Ground truth: {metadata['decision_column']}")
+    print(f"Dataset: {metadata['dataset']}")
+    print(f"Requested sample size: {metadata['requested_size']}")
+    print(f"Random seed: {metadata['seed']}")
+    available = metadata["available_counts"]
+    selected = metadata["selected_counts"]
+    print(f"\n{'Category':<10}{'Available':>12}{'Selected':>12}")
+    for category in available:
+        print(f"{category:<10}{available[category]:>12}{selected[category]:>12}")
+    print("-" * 34)
+    print(f"{'Total':<10}{sum(available.values()):>12}{metadata['actual_size']:>12}")
+
+    largest = max(selected.values())
+    for category, count in available.items():
+        if count == 0:
+            print(f"Warning: {category} has no available articles.")
+        elif selected[category] == count and count < largest - 1:
+            print(f"Warning: {category} was exhausted after {count} articles. "
+                  "Remaining slots went to other categories.")
+    if metadata.get("unlabeled_articles", 0):
+        print(f"Skipped {metadata['unlabeled_articles']} articles with a missing {metadata['decision_column']}.")
+    if metadata.get("incomplete_text_articles", 0):
+        print(f"Skipped {metadata['incomplete_text_articles']} articles without a title or abstract.")
+    if "sample_id" in metadata:
+        print(f"Persisted sample ID: {metadata['sample_id']}")
+    print(f"\nSample saved to {output}")
+    print(f"Metadata saved to {metadata_path}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", required=True, type=Path, help="confusion CSV or PromptSR SQLite database")
+    parser.add_argument("--stratify-by", choices=("confusion", *DECISION_COLUMNS), default="confusion",
+                        help="sample by confusion outcome or human decision (default: %(default)s)")
+    parser.add_argument("--prompt", help="prompt identifier for confusion sampling")
+    parser.add_argument("--dataset", required=True, help="dataset identifier to match")
+    parser.add_argument("--size", required=True, type=int, help="number of unique articles")
+    parser.add_argument("--seed", type=int, default=42, help="random seed (default: %(default)s)")
+    parser.add_argument("--output", required=True, type=Path, help="new sample CSV path")
+    parser.add_argument("--sample-id", help="persist a ground-truth sample under this ID in SQLite")
+    parser.add_argument("--require-complete-text", action="store_true",
+                        help="limit ground-truth sampling to articles with both a title and an abstract")
+    args = parser.parse_args(argv)
+
+    if args.size <= 0:
+        parser.error("--size must be a positive integer")
+    confusion = args.stratify_by == "confusion"
+    if confusion and not (args.prompt or "").strip():
+        parser.error("--prompt must be a nonempty identifier for confusion sampling")
+    if not confusion and args.prompt is not None:
+        parser.error("--prompt is only supported for confusion sampling")
+    if confusion and (args.sample_id is not None or args.require_complete_text):
+        parser.error("--sample-id and --require-complete-text require screening or final sampling")
+    if args.sample_id is not None and not args.sample_id.strip():
+        parser.error("--sample-id must contain text")
+    if not args.dataset.strip():
+        parser.error("--dataset must be a nonempty identifier")
+
+    try:
+        if confusion:
+            groups, digest = read_population(args.input, args.prompt, args.dataset)
+            provenance = {"source_sha256": digest, "prompt": args.prompt}
+        else:
+            groups, provenance = read_reference_population(args.input, args.dataset, args.stratify_by,
+                                                           require_complete_text=args.require_complete_text)
+    except (OSError, ValueError, csv.Error, sqlite3.Error) as exc:
+        print(f"Error reading input {args.input}: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        available = {category: len(articles) for category, articles in groups.items()}
+        rng = random.Random(args.seed)
+        allocation = allocate_sample(available, args.size, rng)
+        sample = select_articles(groups, allocation, rng)
+        metadata = {
+            "source_filename": args.input.name,
+            **provenance,
+            "dataset": args.dataset,
+            "requested_size": args.size,
+            "actual_size": len(sample),
+            "seed": args.seed,
+            "available_counts": available,
+            "selected_counts": allocation,
+            "algorithm": ALGORITHM_ID,
+            "python_version": platform.python_version(),
+        }
+        if confusion:
+            columns = CSV_FIELDS
+            rows = ((args.prompt, args.dataset, article, category) for article, category in sample)
+        else:
+            columns = REFERENCES_COLUMNS
+            rows = sample
+        metadata_path = args.output.with_suffix(".json")
+        if args.output == metadata_path:
+            raise ValueError("The sample CSV and companion JSON must have different paths.")
+        if args.sample_id is not None:
+            metadata["sample_id"] = args.sample_id
+        json_bytes = (json.dumps(metadata, indent=2, ensure_ascii=False) + "\n").replace("\n", os.linesep).encode("utf-8")
+        with new_artifacts({args.output: csv_bytes(columns, rows), metadata_path: json_bytes}):
+            if args.sample_id is not None:
+                with experiment_db.open_database(args.input) as db, experiment_db.transaction(db):
+                    experiment_db.register_sample(db, args.sample_id, sample, metadata)
+    except FileExistsError as exc:
+        print(f"Error: output already exists at {exc.filename}. Choose a new sample path.", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, csv.Error, sqlite3.Error) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    print_summary(metadata, args.output, metadata_path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
