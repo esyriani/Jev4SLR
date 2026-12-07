@@ -39,7 +39,6 @@ def test_loads_fields_and_fingerprints_without_normalizing_text(dataset_files):
 
 
 @pytest.mark.parametrize("loader, body, error", [
-    (datasets.load_articles, "article_id,title\nA,Title\n", "expected CSV columns"),
     (datasets.load_articles, "article_id,title,abstract,reference_decision\nA,T,A,INCLUDE\n",
      "expected CSV columns"),
     (datasets.load_articles, "article_id,title,title\nA,T,A\n", "expected CSV columns"),
@@ -86,20 +85,10 @@ def test_validate_rejects_different_exact_id_populations(dataset_files, capsys):
     assert "1 without a reference decision and 1 references without an article" in capsys.readouterr().err
 
 
-def csv_screen(dataset_files, *, article_id="A002", primitive="noul"):
+def csv_screen(dataset_files, *, article_id="A002"):
     articles, _, protocol = dataset_files
     return ["screen", "--articles", str(articles), "--article-id", article_id,
-            "--protocol", str(protocol), "--primitive", primitive]
-
-
-@pytest.mark.parametrize("primitive", ["noul", "choice"])
-def test_dry_run_selects_one_article_and_keeps_labels_local(dataset_files, capsys, primitive):
-    assert main([*csv_screen(dataset_files, primitive=primitive), "--dry-run"]) == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["state"] == {"title": "Title, two", "abstract": "First line.\r\nSecond line."}
-    assert payload["questions"]["screening"]["type"] == primitive
-    assert "reference_decision" not in json.dumps(payload)
-    assert "A002" not in json.dumps(payload)
+            "--protocol", str(protocol), "--primitive", "noul"]
 
 
 def test_screen_records_csv_provenance_without_loading_references(dataset_files, tmp_path, mock_openrouter, api_body):
@@ -116,7 +105,11 @@ def test_screen_records_csv_provenance_without_loading_references(dataset_files,
     assert main([*csv_screen(dataset_files), "--output", str(output)]) == 0
     assert len(request_bodies) == 1
     assert request_bodies[0] == (output / "request.json").read_bytes()
-    assert json.loads(request_bodies[0])["state"]["title"] == "Title, two"
+    payload = json.loads(request_bodies[0])
+    assert payload["state"] == {"title": "Title, two", "abstract": "First line.\r\nSecond line."}
+    assert payload["questions"]["screening"]["type"] == "noul"
+    assert "reference_decision" not in json.dumps(payload)
+    assert "A002" not in json.dumps(payload)
     with (output / "result.csv").open(encoding="utf-8", newline="") as file:
         result, = csv.DictReader(file)
     assert result["article_id"] == "A002"

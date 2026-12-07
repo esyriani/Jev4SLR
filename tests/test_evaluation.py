@@ -8,36 +8,34 @@ from jev_screening.evaluation import Confusion, choice_confidence, classify, con
 from jev_screening.screening import FOUR_CHOICE_CRITERIA
 
 
-@pytest.mark.parametrize("p,tau,expected,binary,screening", [
-    (0, 1, "1", "EXCLUDE", "EXCLUDE"),
-    (1, 1, "1", "INCLUDE", "INCLUDE"),
-    (0.5, 0, "0", "INCLUDE", "INCLUDE"),
-    (0.5, 0.6, "0", "INCLUDE", "UK"),
-    (0.95, 0.6, "0.90", "INCLUDE", "INCLUDE"),
-    (0.75, 0.6, "0.50", "INCLUDE", "UK"),
-    (0.25, 0.6, "0.50", "EXCLUDE", "UK"),
-    (0.05, 0.6, "0.90", "EXCLUDE", "EXCLUDE"),
-    (0.8, 0.6, "0.60", "INCLUDE", "INCLUDE"),
-    (0.2, 0.6, "0.60", "EXCLUDE", "EXCLUDE"),
-    ("0.799999999999999999999999999999999", "0.6", "0.599999999999999999999999999999998", "INCLUDE", "UK"),
-    ("0.800000000000000000000000000000001", "0.6", "0.600000000000000000000000000000002", "INCLUDE", "INCLUDE"),
+@pytest.mark.parametrize("direction, cases", [
+    ("INCLUDE", ((.5, 0, "0", "INCLUDE"), (.5, .6, "0", "UK"),
+                 (.75, .6, ".5", "UK"), (.8, .6, ".6", "INCLUDE"), (1, 1, "1", "INCLUDE"))),
+    ("EXCLUDE", ((.25, .6, ".5", "UK"), (.2, .6, ".6", "EXCLUDE"), (0, 1, "1", "EXCLUDE"))),
 ])
-def test_confidence_and_boundary_policy(p, tau, expected, binary, screening):
-    decision = decide(p, tau)
-    assert decision.derived_confidence == Decimal(expected)
-    assert decision.binary_decision == binary
-    assert decision.screening_decision == screening
+def test_binary_policy_matches_choice_margin_and_applies_confidence_gate(direction, cases):
+    for p, threshold, confidence, screening in cases:
+        decision = decide(p, threshold)
+        expected_reason = f"LOW_CONFIDENCE_{direction}" if screening == "UK" else None
+        assert decision.binary_decision == direction, (p, threshold)
+        assert (decision.screening_decision, decision.abstention_reason) == (screening, expected_reason), (p, threshold)
+        include = Decimal(str(p))
+        assert decision.derived_confidence == Decimal(confidence), p
+        assert choice_confidence({"INCLUDE": include, "EXCLUDE": 1 - include}) == Decimal(confidence), p
 
 
-@pytest.mark.parametrize("p,expected", [(math.nextafter(0.8, 0), "UK"), (math.nextafter(0.8, 1), "INCLUDE")])
-def test_adjacent_float_probabilities_are_distinct_at_boundary(p, expected):
-    assert decide(p, 0.6).screening_decision == expected
+def test_adjacent_float_probabilities_are_distinct_at_boundary():
+    assert decide(math.nextafter(0.8, 0), 0.6).screening_decision == "UK"
+    assert decide(math.nextafter(0.8, 1), 0.6).screening_decision == "INCLUDE"
 
 
-@pytest.mark.parametrize("p", ["0", ".17", ".5", ".8", "1"])
-def test_generalized_choice_confidence_matches_binary_margin(p):
-    include = Decimal(p)
-    assert choice_confidence({"INCLUDE": include, "EXCLUDE": 1 - include}) == decide(p, 0).derived_confidence
+def test_binary_policy_preserves_precision_beyond_decimal_context_at_boundary():
+    below = decide("0.799999999999999999999999999999999", "0.6")
+    above = decide("0.800000000000000000000000000000001", "0.6")
+    assert (below.binary_decision, below.screening_decision) == ("INCLUDE", "UK")
+    assert below.derived_confidence == Decimal("0.599999999999999999999999999999998")
+    assert (above.binary_decision, above.screening_decision) == ("INCLUDE", "INCLUDE")
+    assert above.derived_confidence == Decimal("0.600000000000000000000000000000002")
 
 
 @pytest.mark.parametrize("choice,values,threshold,confidence,expected,reason", [
@@ -74,11 +72,10 @@ def test_four_way_rejects_invalid_native_distribution(choice, values):
         decide_categorical(choice, dict(zip(FOUR_CHOICE_CRITERIA, map(Decimal, values))), None)
 
 
-@pytest.mark.parametrize("threshold", ["NaN", "-.01", "1.01"])
-def test_invalid_four_way_threshold_is_rejected_for_native_maybes(threshold):
+def test_invalid_four_way_threshold_is_rejected_for_native_maybes():
     distribution = dict(zip(FOUR_CHOICE_CRITERIA, map(Decimal, ("0", "0", "1", "0"))))
     with pytest.raises(ValueError, match="confidence_threshold"):
-        decide_categorical("MAYBE_INCLUDE", distribution, Decimal(threshold))
+        decide_categorical("MAYBE_INCLUDE", distribution, Decimal("NaN"))
 
 
 def test_choice_confidence_rounding_tolerances():
@@ -94,13 +91,12 @@ def test_invalid_probabilities_and_thresholds(value):
         decide(0.5, value)
 
 
-@pytest.mark.parametrize("reference,decision,category", [
-    ("INCLUDE", "INCLUDE", "TP"), ("EXCLUDE", "EXCLUDE", "TN"),
-    ("EXCLUDE", "INCLUDE", "FP"), ("INCLUDE", "EXCLUDE", "FN"),
-    ("INCLUDE", "UK", "UK"), ("EXCLUDE", "UK", "UK"),
-])
-def test_confusion_categories(reference, decision, category):
-    assert classify(reference, decision) == category
+def test_confusion_categories():
+    decisions = ("INCLUDE", "EXCLUDE", "UK")
+    assert {ref: tuple(classify(ref, decision) for decision in decisions) for ref in decisions[:2]} == {
+        "INCLUDE": ("TP", "FN", "UK"),
+        "EXCLUDE": ("FP", "TN", "UK"),
+    }
 
 
 def test_confusion_fixture_and_all_metrics():

@@ -30,6 +30,7 @@ class RequestTiming:
     ended: float
     started_utc: str
     ended_utc: str
+    sending: float | None = None
 
 
 @dataclass
@@ -137,6 +138,15 @@ def submit(request_json: bytes, *, model: str, timeout: float, api_key: str = ""
         request = client.build_request("POST", ENDPOINT, headers=headers, content=request_json, timeout=timeout)
         # Reusing a socket must not propagate response cookies to another article.
         request.headers.pop("cookie", None)
+        sending = None
+
+        def trace(event: str, info: dict) -> None:
+            nonlocal sending
+            if sending is None and event in ("http11.send_request_headers.started", "http2.send_request_headers.started"):
+                sending = perf_counter()
+
+        if transport is None:
+            request.extensions["trace"] = trace
         started_utc = datetime.now(timezone.utc).isoformat()
         started = perf_counter()
         try:
@@ -148,7 +158,7 @@ def submit(request_json: bytes, *, model: str, timeout: float, api_key: str = ""
             exchange.error = f"OpenRouter request failed ({type(exc).__name__})."
             exchange.retryable = isinstance(exc, (httpx.NetworkError, httpx.RemoteProtocolError))
         ended = perf_counter()
-        exchange.timing = RequestTiming(started, ended, started_utc, datetime.now(timezone.utc).isoformat())
+        exchange.timing = RequestTiming(started, ended, started_utc, datetime.now(timezone.utc).isoformat(), sending)
         exchange.latency_ms = (ended - started) * 1000
     if exchange.error:
         return exchange

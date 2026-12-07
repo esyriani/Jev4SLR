@@ -42,8 +42,13 @@ def test_repetition_preserves_order_and_request_bytes_but_has_independent_succes
         config = experiments.load_config(db, name)
         assert experiments.execute(db, path, config, on_attempt=lambda key, attempt, _: callback.append((key, attempt))) == 0
         before = experiments.selected_attempts(db, name)
-        assert [row["attempt"] for row in before.values()] == [1, 1]
-        assert {key: row["request_json"] for key, row in before.items()} == {key: row["request_json"] for key, row in originals.items()}
+        assert before.keys() == originals.keys()
+        for key, attempt in before.items():
+            original = originals[key]
+            assert attempt["attempt"] == original["attempt"] == attempt["attempt_count"] == original["attempt_count"] == 1
+            assert attempt["experiment_id"] == name and original["experiment_id"] == "parent"
+            assert attempt["request_json"] == original["request_json"]
+            assert attempt["response_json"] == original["response_json"]
         assert experiments.execute(db, path, config, on_attempt=lambda *_: pytest.fail("Resume submitted an accepted attempt")) == 0
     assert callback == [("b", 1), ("a", 1)] * 5
     verify_group(db, "parent", {"historical": parent, "repetitions": copies})

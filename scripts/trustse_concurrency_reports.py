@@ -1,4 +1,4 @@
-"""Analyze execution, stability, and screening outcomes from Increment 7C."""
+"""Analyze execution, stability, and screening outcomes from the TRUSTSE concurrency studies."""
 
 import csv
 import io
@@ -12,7 +12,7 @@ from statistics import median
 
 from jev_screening import evaluation_reports as reports, experiment_db as store, experiments, screening
 from jev_screening.storage import csv_bytes, new_artifacts
-from scripts.concurrency_trustse import BLOCKS, LEVELS, PARENTS, SESSION_EVIDENCE, execution_evidence, read_manifest, verify_study
+from scripts.concurrency_trustse import BLOCKS, LEVELS, PARENTS, SESSION_EVIDENCE, STUDY_BLOCKS, execution_evidence, read_manifest, verify_study
 from scripts.stability_metrics import CONFIDENCES, direction, distribution_stability, numeric_summary
 from scripts.trustse_stability_reports import (_average, _build, _cache_usage, _cohorts, _complete_rows, _measurement_values,
                                              _native_and_numeric, _number, _operational, _prediction_rows)
@@ -137,7 +137,7 @@ def _execution(db, design, evidence, events, tables, expected_build):
     return data, {(name, key[0], key[1]): row for key, row in completed.items()}
 
 
-def _scalability(tables, expected_build):
+def _scalability(tables, expected_build, blocks=BLOCKS):
     for parent in PARENTS:
         cells = {}
         for level in LEVELS:
@@ -150,7 +150,7 @@ def _scalability(tables, expected_build):
                 stats = summarize(r[metric] for r in primary)
                 medians[f"median_{metric}"] = stats["median"]
                 tables["execution-variability"].append({**context, "metric": metric, **stats})
-            reliable = len(primary) == BLOCKS and all(not (row["rate_limit_responses"] or row["response_cache_hits"]) for row in primary)
+            reliable = len(primary) == blocks and all(not (row["rate_limit_responses"] or row["response_cache_hits"]) for row in primary)
             cells[level] = {**context, **medians, "reliable_for_recommendation": reliable}
             totals = {field: sum(row[field] for row in runs) for field in (
                 "accepted", "expected_articles", "dispatched", "failed_attempts", "retry_count", "rate_limit_responses", "timeout_count",
@@ -192,12 +192,12 @@ def _scalability(tables, expected_build):
                              "assumption": "unchanged short-batch throughput and cost per accepted prediction"})
 
 
-def _cross(tables, contexts, cells, execution):
+def _cross(tables, contexts, cells, execution, blocks):
     for parent, root in contexts.items():
         fields = (*_measurement_values(root["choice_options"]), *CONFIDENCES)
         for level in LEVELS[1:]:
             rows = []
-            for block in range(1, BLOCKS + 1):
+            for block in range(1, blocks + 1):
                 left, right = (cells[parent, concurrency, block] for concurrency in (1, level))
                 for article_id, baseline in left.items():
                     observed = right[article_id]
@@ -226,7 +226,7 @@ def _cross(tables, contexts, cells, execution):
                     for row in subset:
                         if reference in ("all", row["reference_decision"]):
                             grouped[row["article_id"]].append(row)
-                    article_pairs = [group for group in grouped.values() if len(group) == BLOCKS]
+                    article_pairs = [group for group in grouped.values() if len(group) == blocks]
                     tab = "cross-concurrency-summary"
                     measures = ("native_agreement", "directional_agreement", "screening_agreement", "jsd_bits",
                                 *(f"absolute_difference_{field}" for field in fields))
@@ -283,8 +283,9 @@ def _aggregate_effectiveness(tables):
                                                  "score": score, "metric": metric, **summarize(r[metric] for r in rows)})
 
 
-def report(database: Path, output: Path):
-    manifest = read_manifest(output)
+def report(database: Path, output: Path, increment: str = "7C"):
+    manifest = read_manifest(output, increment)
+    blocks = STUDY_BLOCKS[increment]
     event_list = execution_evidence(database, output, manifest)
     events = defaultdict(list)
     for row in event_list:
@@ -333,7 +334,7 @@ def report(database: Path, output: Path):
                 event = telemetry.get((name, key, row["selected_attempt"]), {})
                 row.update(session_id=event.get("session_id"), http_latency_ms=event.get("http_latency_ms"),
                            dispatch_utc=event.get("dispatch_utc"), persisted_utc=event.get("persisted_utc"))
-            tables["predictions-7c"].extend(predictions.values())
+            tables[f"predictions-{increment.lower()}"].extend(predictions.values())
             native[name] = cells[parent, level, plan["block"]] = predictions
             levels[parent, level].append(name)
             builds = {_build(row) for row in _complete_rows(predictions.values())}
@@ -358,14 +359,14 @@ def report(database: Path, output: Path):
     for (parent, level), names in levels.items():
         relevant = {name: native[name] for name in names}
         for build, cohort in _cohorts(relevant, tuple(names)):
-            keys = {**contexts[parent], "period": "7C", "concurrency": level, "returned_build": build,
-                    "repetitions_planned": BLOCKS, "repetitions_in_cohort": len(cohort), "cohort_experiments": "|".join(cohort)}
+            keys = {**contexts[parent], "period": increment, "concurrency": level, "returned_build": build,
+                    "repetitions_planned": blocks, "repetitions_in_cohort": len(cohort), "cohort_experiments": "|".join(cohort)}
             _native_and_numeric(tables, keys, relevant, originals[parent], cohort, keys["choice_options"], policy_screening=True)
             _operational(tables, keys, evaluations[parent, level], originals[parent], cohort)
 
     _aggregate_effectiveness(tables)
-    _cross(tables, contexts, cells, execution)
-    _scalability(tables, manifest["expected_returned_build"])
+    _cross(tables, contexts, cells, execution, blocks)
+    _scalability(tables, manifest["expected_returned_build"], blocks)
     for table in ("latency-diagnostics", "cross-concurrency-comparison", "cross-concurrency-summary", "ranking-diagnostics", "benchmark-projections"):
         tables.setdefault(table, [])
     files = {}
@@ -377,10 +378,11 @@ def report(database: Path, output: Path):
         files[frozen_log] = "".join(json.dumps(event) + "\n" for event in event_list).encode("utf-8")
     with new_artifacts(files):
         pass
-    print(f"Exported {len(tables)} tables. Verified {sum(row['accepted'] for row in execution.values())}/900 accepted predictions.")
+    print(f"Exported {len(tables)} tables. Verified {sum(row['accepted'] for row in execution.values())}/"
+          f"{manifest['initial_request_budget']} accepted predictions.")
 
 
-def plot(output: Path):
+def plot(output: Path, increment: str = "7C"):
     import matplotlib
 
     matplotlib.use("Agg")
@@ -446,7 +448,8 @@ def plot(output: Path):
                     Line2D([], [], color="#62707e", linestyle="--", label="p95 latency or retry rate")))
     figure.suptitle("TRUSTSE short-batch concurrency study", x=.063, ha="left", fontsize=19, fontweight="bold")
     figure.legend(handles=handles, loc="upper center", bbox_to_anchor=(.5, .942), frameon=False, ncol=4)
-    figure.text(.063, .028, "Each point summarizes three runs of the same 30 articles. Faint markers show individual run values where plotted.")
+    figure.text(.063, .028, f"Each point summarizes {STUDY_BLOCKS[increment]} runs of the same 30 articles. "
+                "Faint markers show individual run values where plotted.")
     figure.subplots_adjust(left=.07, bottom=.105, right=.985, top=.849, wspace=.52, hspace=.44)
     with io.BytesIO() as buffer:
         figure.savefig(buffer, format="png", dpi=180, facecolor="white")

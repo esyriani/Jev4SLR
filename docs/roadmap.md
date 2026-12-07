@@ -13,6 +13,7 @@
 | 7A | Decision, confidence, and prefiltering stability (brought forward and completed) |
 | 7B | Bounded concurrent execution engine (completed) |
 | 7C | Execution efficiency and concurrency evaluation (completed) |
+| 7D | Execution bottleneck diagnosis and optimization (completed) |
 | 8 | Confidence calibration and prefiltering policies |
 | 9 | Benchmark preparation |
 
@@ -29,5 +30,6 @@
 - **Increment 7A** measures native, probability, confidence, and operational stability over five repeated requests per article and configuration on D2. The original executions provide a separate temporal reference.
 - **Increment 7B** runs independent requests with bounded concurrency, serialized persistence, graceful interruption, and session telemetry. Offline MockJev tests exercise the engine before live scalability evaluation.
 - **Increment 7C** evaluates actual short-batch throughput and stability across five concurrency limits in three randomized TRUSTSE blocks. It records a heuristic concurrency recommendation and conditional benchmark projections.
+- **Increment 7D** profiles SQLite commit overhead, groups durable writes, and verifies the result on matched offline workloads and two randomized live blocks. The live study supports concurrency 8 for short TRUSTSE runs and leaves sustained provider capacity open.
 
 Live runs require explicit authorization. The full benchmark across the available SLRs follows the prototype as a separate empirical phase.

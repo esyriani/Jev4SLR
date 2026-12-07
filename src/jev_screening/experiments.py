@@ -1,4 +1,4 @@
-"""Plan, execute, and export a sequential experiment on a registered sample."""
+"""Plan, execute, and export an experiment on a registered sample."""
 
 import hashlib
 import json
@@ -92,7 +92,8 @@ def article_bibtex(value: str | None) -> str | None:
     return text
 
 
-def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = False) -> Plan:
+def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = False,
+            timing: dict | None = None) -> Plan:
     if not all(value.strip() for value in (config.name, config.dataset, config.sample, config.prompt)):
         raise ValueError("Experiment, dataset, sample, and prompt identifiers must contain text.")
     if not client.VERSIONED_MODEL.fullmatch(config.model) or config.primitive not in screening.PRIMITIVES:
@@ -119,6 +120,7 @@ def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = Fa
             WHERE m.sample_id = ? ORDER BY m.ordinal""", (config.sample,)).fetchall()
         if not members or len(members) != json.loads(sample["metadata_json"])["actual_size"]:
             raise ValueError(f"Sample {config.sample!r} has an invalid membership count.")
+        constructing = perf_counter()
         requests = {}
         for row in members:
             if row["DatasetID"] != sample["dataset_id"]:
@@ -136,6 +138,7 @@ def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = Fa
                 if bibtex is not None:
                     payload["state"]["bibtex"] = bibtex
             requests[row["article_id"]] = screening.encode_request(payload)
+        fingerprinting = perf_counter()
         provenance = {
             "config": asdict(config), "prompt_sha256": prompt["adapted_sha256"],
             "requests": [(row["ordinal"], row["article_id"],
@@ -144,6 +147,8 @@ def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = Fa
         if include_bibtex:
             provenance["include_bibtex"] = True
         fingerprint = hashlib.sha256(json.dumps(provenance, default=str, sort_keys=True).encode()).hexdigest()
+        if timing is not None:
+            timing.update(request_construction=fingerprinting - constructing, fingerprinting=perf_counter() - fingerprinting)
         saved = db.execute("SELECT input_sha256, prompt_key FROM jev_experiments WHERE experiment_id = ?",
                            (config.name,)).fetchone()
         if saved is None:
@@ -274,8 +279,66 @@ class _Job:
     ready: float
 
 
+@dataclass(frozen=True)
+class _Dispatched:
+    job: _Job
+    utc: str
+    sha256: str
+    checkpoints: dict
+
+
 def _retry_delay(attempt: int, outcome: Outcome) -> float:
     return max(2 ** min(attempt - 1, 3), outcome.exchange.retry_after_seconds or 0)
+
+
+def _submit_timed(session: ScreeningSession, request: bytes, settings: dict) -> tuple[Outcome, float, float]:
+    began = perf_counter()
+    outcome = session.submit(request, **settings)
+    return outcome, began, perf_counter()
+
+
+def _register_ready(db, plan: Plan, slots: int, ready: deque[_Job], delayed: list, log: ExecutionLog,
+                    interrupted: Event) -> list[tuple[_Job, float]]:
+    if not slots or interrupted.is_set():
+        return []
+    selected = []
+    while len(selected) < slots:
+        if delayed and delayed[0][0] <= perf_counter():
+            selected.append(heappop(delayed)[2])
+        elif ready:
+            selected.append(ready.popleft())
+        else:
+            break
+    if not selected:
+        return []
+    starts = []
+    began = perf_counter()
+    with store.transaction(db, timing=log.operations, operation="registration"):
+        for job in selected:
+            starts.append(perf_counter())
+            _start_attempt(db, plan.config.name, job.article_id, job.attempt, plan.requests[job.article_id])
+    log.operations["registration"] += perf_counter() - began
+    return list(zip(selected, starts))
+
+
+def _completed_results(active, done, interrupted):
+    results = []
+    for future in done:
+        retrieving = perf_counter()
+        dispatched = active.pop(future)
+        worker_start = worker_finish = None
+        try:
+            outcome, worker_start, worker_finish = future.result()
+        except KeyboardInterrupt:
+            interrupted.set()
+            continue  # Leave the durable running attempt recoverable on resume.
+        except Exception as exc:
+            message = f"Inference worker failed ({type(exc).__name__})."
+            outcome = Outcome(client.Exchange(error=message), None, message)
+        timing = {**dispatched.checkpoints, "worker_start": worker_start, "worker_finish": worker_finish,
+                  "retrieval": retrieving}
+        results.append((dispatched, outcome, timing))
+    return results
 
 
 def _schedule(db, plan: Plan, session: ScreeningSession, connection, pool: ThreadPoolExecutor, size: int,
@@ -290,23 +353,26 @@ def _schedule(db, plan: Plan, session: ScreeningSession, connection, pool: Threa
                 "timeout": config.timeout, "choice_options": config.choice_options, "connection": connection}
 
     while active or ready or delayed:
-        while not (interrupted.is_set() or admission_stopped) and len(active) < size:
-            if delayed and delayed[0][0] <= perf_counter():
-                _, _, job = heappop(delayed)
-            elif ready:
-                job = ready.popleft()
-            else:
-                break
+        admitted = [] if admission_stopped else _register_ready(
+            db, plan, size - len(active), ready, delayed, log, interrupted)
+        dispatch = perf_counter()
+        observations = []
+        for job, registering in admitted:
             request = plan.requests[job.article_id]
-            _start_attempt(db, config.name, job.article_id, job.attempt, request)
-            dispatch = perf_counter()
             dispatch_utc = store.utc_now()
-            first_dispatch.setdefault(job.article_id, dispatch)
-            future = pool.submit(session.submit, request, **settings)
+            submitting = perf_counter()
+            first_dispatch.setdefault(job.article_id, submitting)
+            future = pool.submit(_submit_timed, session, request, settings)
+            log.operations["submission"] += perf_counter() - submitting
             sha = hashlib.sha256(request).hexdigest()
-            active[future] = (job, dispatch_utc, sha)
+            observation = _Dispatched(job, dispatch_utc, sha,
+                                      dict(registration_start=registering, registration_commit=dispatch, submission=submitting))
+            active[future] = observation
+            observations.append(observation)
+        for observation in observations:
+            job = observation.job
             log.dispatch_attempt(article_id=job.article_id, ordinal=job.ordinal, attempt=job.attempt,
-                                 request_sha256=sha, dispatch_utc=dispatch_utc)
+                                 request_sha256=observation.sha256, dispatch_utc=observation.utc)
 
         if not active:
             if interrupted.is_set() or admission_stopped or not delayed:
@@ -317,19 +383,24 @@ def _schedule(db, plan: Plan, session: ScreeningSession, connection, pool: Threa
         # Poll for a stop even when waiting for the next completion or a retry deadline.
         delay = max(0.0, min(0.25, delayed[0][0] - perf_counter())) if delayed and len(active) < size and not (
             admission_stopped or interrupted.is_set()) else 0.25
-        done, _ = wait(active, timeout=delay, return_when=FIRST_COMPLETED)
-        for future in done:
-            job, dispatch_utc, sha = active.pop(future)
-            try:
-                outcome = future.result()
-            except KeyboardInterrupt:
-                interrupted.set()
-                continue  # The persisted running attempt is recoverable on resume.
-            except Exception as exc:
-                message = f"Inference worker failed ({type(exc).__name__})."
-                outcome = Outcome(client.Exchange(error=message), None, message)
-            _finish_attempt(db, config.name, job.article_id, job.attempt, outcome)
-            persisted = perf_counter()
+        waiting = perf_counter()
+        done, unfinished = wait(active, timeout=delay, return_when=FIRST_COMPLETED)
+        log.operations["waiting_for_future"] += perf_counter() - waiting
+        collecting = perf_counter()
+        completed = _completed_results(active, done | {future for future in unfinished if future.done()}, interrupted)
+        log.operations["future_retrieval"] += perf_counter() - collecting
+        if not completed:
+            continue
+        persisting = perf_counter()
+        with store.transaction(db, timing=log.operations, operation="persistence"):
+            for dispatched, outcome, checkpoints in completed:
+                checkpoints["persistence_start"] = perf_counter()
+                job = dispatched.job
+                _finish_attempt(db, config.name, job.article_id, job.attempt, outcome)
+        persisted = perf_counter()
+        log.operations["persistence"] += persisted - persisting
+        for dispatched, outcome, checkpoints in completed:
+            job = dispatched.job
             if outcome.exchange.http_status in (401, 402, 403) and not admission_stopped:
                 admission_stopped = True
                 print(f"Stopped after {outcome.error} Already dispatched attempts will finish.", flush=True)
@@ -342,21 +413,25 @@ def _schedule(db, plan: Plan, session: ScreeningSession, connection, pool: Threa
             accepted += outcome.error is None
             failed += outcome.error is not None and retry is None
             log.complete_attempt(outcome, article_id=job.article_id, ordinal=job.ordinal, attempt=job.attempt,
-                                 request_sha256=sha, ready=job.ready,
-                                 queued=initialized, first_dispatch=first_dispatch[job.article_id], dispatch_utc=dispatch_utc,
-                                 persisted=persisted, retry_delay=retry)
+                                 request_sha256=dispatched.sha256, ready=job.ready, queued=initialized,
+                                 first_dispatch=first_dispatch[job.article_id], dispatch_utc=dispatched.utc,
+                                 persisted=persisted, retry_delay=retry, checkpoints=checkpoints)
             if on_attempt is not None:
+                callback_started = perf_counter()
                 try:
                     on_attempt(job.article_id, job.attempt, outcome)
                 except KeyboardInterrupt:
                     interrupted.set()
+                log.operations["attempt_callbacks"] += perf_counter() - callback_started
             elapsed = perf_counter() - log.started
             total = len(plan.requests)
             pending = total - accepted - failed - len(active)
             speed = log.counts["accepted_predictions"] / elapsed
+            reporting = perf_counter()
             print(f"{config.name} | Articles {accepted + failed}/{total} complete | Successful {accepted} | Failed {failed} | "
                   f"Pending {pending} | In flight {len(active)} | Retries {log.counts['retries']} | "
                   f"Elapsed {elapsed:.1f}s | {speed:.2f} accepted/s", flush=True)
+            log.operations["progress"] += perf_counter() - reporting
     return admission_stopped
 
 
@@ -365,7 +440,11 @@ def execute(db: sqlite3.Connection, database: Path, config: Config, *, include_b
     validate_concurrency(concurrency)
     started, started_utc = perf_counter(), store.utc_now()
     with _interrupt_on_sigint() as interrupted, execution_lock(database):
-        plan = prepare(db, config, include_bibtex=include_bibtex)
+        preparing = perf_counter()
+        initialization = {"execution_lock": preparing - started}
+        plan = prepare(db, config, include_bibtex=include_bibtex, timing=initialization)
+        initialization["prepare"] = perf_counter() - preparing
+        recovery_started = perf_counter()
         config = plan.config
         recovered = db.execute("""UPDATE jev_attempts SET status = 'error', retryable = 1,
                       error_message = 'Interrupted before a response was persisted.'
@@ -374,6 +453,7 @@ def execute(db: sqlite3.Connection, database: Path, config: Config, *, include_b
         accepted, _, _ = print_status(db, config)
         eligible = [(ordinal, article, previous.get(article)) for ordinal, article in enumerate(plan.requests, 1)
                     if _can_attempt(previous.get(article), config.max_attempts)]
+        initialization["recovery_and_eligibility"] = perf_counter() - recovery_started
         session = ScreeningSession(mock=config.backend == "mock")
         if eligible and not interrupted.is_set():
             session.require_credentials()
@@ -386,8 +466,10 @@ def execute(db: sqlite3.Connection, database: Path, config: Config, *, include_b
             if eligible and not interrupted.is_set():
                 size = min(concurrency, len(eligible))
                 fixed_failures = len(plan.requests) - len(eligible) - accepted
+                opening_pool = perf_counter()
                 with session.connections(config.timeout, size) as connection, ThreadPoolExecutor(max_workers=size) as pool:
                     initialized = perf_counter()
+                    initialization["connection_pool_and_executor"] = initialized - opening_pool
                     ready = deque(_Job(article, ordinal, 1 if last is None else last["attempt"] + 1, initialized)
                                   for ordinal, article, last in eligible)
                     stopped = _schedule(db, plan, session, connection, pool, size, ready, log, initialized,
@@ -397,7 +479,7 @@ def execute(db: sqlite3.Connection, database: Path, config: Config, *, include_b
             print_usage(db, config.name)
             log.finish(initialized=initialized, finalized=finalized, eligible=len(eligible), accepted=accepted, failed=failed,
                        pending=pending, recovered=recovered, interrupted=interrupted.is_set(),
-                       admission_stopped=stopped)
+                       admission_stopped=stopped, initialization=initialization)
     if interrupted.is_set():
         print("Execution interrupted. Use resume to continue the saved experiment.", flush=True)
         return 130

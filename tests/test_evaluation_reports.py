@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from dataclasses import replace
 from decimal import Decimal
+from shutil import copyfile
 
 import pytest
 
@@ -13,16 +14,19 @@ from jev_screening.cli import main
 LABELS = ("Included", "Excluded", "Excluded", "Included", "Included", "Excluded")
 
 
-@pytest.fixture
-def database(research_database, tmp_path):
-    protocol = tmp_path / "protocol.txt"
+@pytest.fixture(scope="module")
+def evaluated_population(research_schema, tmp_path_factory):
+    directory = tmp_path_factory.mktemp("evaluated-population")
+    research_database = directory / research_schema.name
+    copyfile(research_schema, research_database)
+    protocol = directory / "protocol.txt"
     protocol.write_text("Apply the screening protocol.", encoding="utf-8")
     with store.open_database(research_database) as db:
-        db.execute("INSERT INTO Dataset VALUES ('trust', 'TRUSTSE')")
-        db.executemany("INSERT INTO Articles VALUES (?, 'trust', ?, ?, ?, ?)",
-                       [(f"A{i}", f"Étude {i}", f"Abstract {i}", label, label) for i, label in enumerate(LABELS, 1)])
-        for sample, labels in (("shared", LABELS), ("other", LABELS[:5])):
-            with store.transaction(db):
+        with store.transaction(db):
+            db.execute("INSERT INTO Dataset VALUES ('trust', 'TRUSTSE')")
+            db.executemany("INSERT INTO Articles VALUES (?, 'trust', ?, ?, ?, ?)",
+                           [(f"A{i}", f"Étude {i}", f"Abstract {i}", label, label) for i, label in enumerate(LABELS, 1)])
+            for sample, labels in (("shared", LABELS), ("other", LABELS[:5])):
                 store.register_sample(db, sample, [(f"A{i}", store.REFERENCE_LABELS[label])
                                                    for i, label in enumerate(labels, 1)],
                                       {"dataset": "TRUSTSE", "stratify_by": "screening", "actual_size": len(labels)})
@@ -31,11 +35,6 @@ def database(research_database, tmp_path):
                                                   ("F", "choice", 4, "shared"), ("other", "noul", 2, "other")):
             experiments.prepare(db, experiments.Config(name, "TRUSTSE", sample, "COT", primitive=primitive,
                                                        threshold=Decimal("0.99"), choice_options=options, backend="mock"))
-        for i, (noul, binary) in enumerate(zip((".95", ".05", ".8", ".2", ".75", ".5"),
-                                               (".95", ".1", ".1", ".1", ".7", ".7")), 1):
-            _attempt(db, "N", i, noul, native_noul=noul)
-            _attempt(db, "B", i, binary, native_choice="INCLUDE" if Decimal(binary) >= Decimal(".5") else "EXCLUDE",
-                     native_confidence={1: ".885", 2: ".7849"}.get(i))
         four_way = [
             ("INCLUDE", ".40", ".20", ".25", ".15", ".19"),
             ("EXCLUDE", ".20", ".40", ".25", ".15", ".212"),
@@ -44,10 +43,23 @@ def database(research_database, tmp_path):
             ("EXCLUDE", ".05", ".85", ".07", ".03", ".8"),
             ("INCLUDE", ".70", ".10", ".10", ".10", ".6"),
         ]
-        for i, (choice, include, exclude, maybe_inc, maybe_exc, confidence) in enumerate(four_way, 1):
-            _attempt(db, "F", i, include, exclude=exclude, maybe_include=maybe_inc, maybe_exclude=maybe_exc,
-                     native_choice=choice, native_confidence=confidence)
+        with store.transaction(db):
+            for i, (noul, binary) in enumerate(zip((".95", ".05", ".8", ".2", ".75", ".5"),
+                                                   (".95", ".1", ".1", ".1", ".7", ".7")), 1):
+                _attempt(db, "N", i, noul, native_noul=noul)
+                _attempt(db, "B", i, binary, native_choice="INCLUDE" if Decimal(binary) >= Decimal(".5") else "EXCLUDE",
+                         native_confidence={1: ".885", 2: ".7849"}.get(i))
+            for i, (choice, include, exclude, maybe_inc, maybe_exc, confidence) in enumerate(four_way, 1):
+                _attempt(db, "F", i, include, exclude=exclude, maybe_include=maybe_inc, maybe_exclude=maybe_exc,
+                         native_choice=choice, native_confidence=confidence)
     return research_database
+
+
+@pytest.fixture
+def database(evaluated_population, tmp_path):
+    path = tmp_path / evaluated_population.name
+    copyfile(evaluated_population, path)
+    return path
 
 
 def _attempt(db, experiment, index, include, *, exclude=None, native_noul=None, native_choice=None,
@@ -257,22 +269,25 @@ def test_compare_requires_matching_article_ids_even_when_partial_evaluation_allo
     assert "exactly the same article IDs" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("field,value,message", [
-    ("model", "typesafe/jev-1.15", "matching model"),
-    ("prompt", "SELECTION", "matching prompt"),
-    ("prompt_sha256", "different", "matching prompt_sha256"),
-    ("dataset", "another", "matching dataset"),
-    ("model_returned", "typesafe/jev-1.14-20261130", "common returned model build"),
-])
-def test_compare_rejects_incompatible_prompt_model_or_build(database, field, value, message):
+def test_compare_rejects_incompatible_prompt_model_or_dataset(database):
     with store.open_database(database, writable=False) as db:
         baseline, four = (reports.evaluate(db, name) for name in ("N", "F"))
-    if field == "model_returned":
-        for left, right in zip(baseline.articles, four.articles):
-            left[field], right[field] = "typesafe/jev-1.14-20261014", value
-    else:
-        four.summary[field] = value
-    with pytest.raises(ValueError, match=message):
+    for field, value in (
+        ("model", "typesafe/jev-1.15"), ("prompt", "SELECTION"),
+        ("prompt_sha256", "different"), ("dataset", "another"),
+    ):
+        incompatible = replace(four, summary={**four.summary, field: value})
+        with pytest.raises(ValueError, match=f"matching {field}"):
+            reports.compare(baseline, incompatible)
+
+
+def test_compare_rejects_different_returned_builds(database):
+    with store.open_database(database, writable=False) as db:
+        baseline, four = (reports.evaluate(db, name) for name in ("N", "F"))
+    for left, right in zip(baseline.articles, four.articles):
+        left["model_returned"] = "typesafe/jev-1.14-20261014"
+        right["model_returned"] = "typesafe/jev-1.14-20261130"
+    with pytest.raises(ValueError, match="common returned model build"):
         reports.compare(baseline, four)
 
 
@@ -287,11 +302,11 @@ def test_four_way_invalid_native_choice_is_counted_as_unevaluated(database):
 
 
 @pytest.fixture
-def prompt_runs(database, tmp_path):
+def prompt_runs(database, evaluated_population, tmp_path):
     adapted = tmp_path / "adapted.txt"
     adapted.write_text("Apply the revised screening instructions.\n", encoding="utf-8")
     with store.open_database(database) as db:
-        store.register_prompt(db, "TRUSTSE", "REL", tmp_path / "protocol.txt", adapted)
+        store.register_prompt(db, "TRUSTSE", "REL", evaluated_population.with_name("protocol.txt"), adapted)
     for name, prompt in (("parent", "COT"), ("treatment", "REL")):
         assert _command(database, "run", "--name", name, "--dataset", "TRUSTSE", "--sample", "shared",
                         "--prompt", prompt, "--primitive", "choice", "--choice-options", "2", "--mock") == 0
@@ -316,48 +331,49 @@ def test_prompt_comparison_is_opt_in_and_exports_validated_diff(prompt_runs, tmp
                    and row["first_prompt_sha256"] != row["second_prompt_sha256"] for row in rows)
 
 
-@pytest.mark.parametrize("mutation", ["article", "criteria", "provider", "instructions"])
-def test_controlled_prompt_comparison_rejects_unintended_request_changes(prompt_runs, mutation):
-    with store.open_database(prompt_runs) as db:
-        body = json.loads(db.execute("SELECT request_json FROM jev_attempts WHERE experiment_id='treatment' "
-                                     "AND article_id='A1'").fetchone()[0])
-        question = body["questions"]["screening"]
-        if mutation == "article":
-            body["state"]["abstract"] = "Different abstract"
-        elif mutation == "criteria":
-            question["criteria"]["INCLUDE"] = "Different native outcome"
-        elif mutation == "provider":
-            body["provider"]["allow_fallbacks"] = True
-        else:
-            question["instructions"] = "Unregistered instructions"
-        db.execute("UPDATE jev_attempts SET request_json=? WHERE experiment_id='treatment' AND article_id='A1'",
-                   (json.dumps(body).encode(),))
-        parent, treatment = [reports.evaluate(db, name, include_requests=True) for name in ("parent", "treatment")]
-    match = "registered prompt" if mutation == "instructions" else "difference beyond instructions"
-    with pytest.raises(ValueError, match=match):
-        reports.compare(parent, treatment, prompt_comparison=True)
-
-
-@pytest.mark.parametrize("changes,error", [
-    ({"primitive": "noul"}, "same primitive"),
-    ({"choice_options": 4}, "Choice options"),
-    ({"max_attempts": 1}, "matching saved experiment settings"),
-])
-def test_prompt_comparison_requires_matching_experiment_settings(prompt_runs, changes, error):
+def test_controlled_prompt_comparison_rejects_unintended_request_changes(prompt_runs):
     with store.open_database(prompt_runs, writable=False) as db:
         parent, treatment = [reports.evaluate(db, name, include_requests=True) for name in ("parent", "treatment")]
-    treatment = replace(treatment, evidence=replace(treatment.evidence, config=replace(treatment.evidence.config, **changes)))
-    with pytest.raises(ValueError, match=error):
-        reports.compare(parent, treatment, prompt_comparison=True)
+    requests = treatment.evidence.requests
+    original = requests["A1"]
+    for path, value, match in (
+        (("state", "abstract"), "Different abstract", "difference beyond instructions"),
+        (("questions", "screening", "criteria", "INCLUDE"), "Different native outcome", "difference beyond instructions"),
+        (("provider", "allow_fallbacks"), True, "difference beyond instructions"),
+        (("questions", "screening", "instructions"), "Unregistered instructions", "registered prompt"),
+    ):
+        body = json.loads(original)
+        target = body
+        for key in path[:-1]:
+            target = target[key]
+        target[path[-1]] = value
+        mutated = replace(treatment, evidence=replace(treatment.evidence, requests=requests | {"A1": json.dumps(body).encode()}))
+        with pytest.raises(ValueError, match=match):
+            reports.compare(parent, mutated, prompt_comparison=True)
 
 
-@pytest.mark.parametrize("build", [None, "typesafe/jev-1.14-20261014"])
-def test_controlled_prompt_comparison_requires_verified_common_build(prompt_runs, build):
-    with store.open_database(prompt_runs) as db:
-        db.execute("UPDATE jev_attempts SET model_returned=? WHERE experiment_id='treatment' AND article_id='A1'", (build,))
+def test_prompt_comparison_requires_matching_experiment_settings(prompt_runs):
+    with store.open_database(prompt_runs, writable=False) as db:
         parent, treatment = [reports.evaluate(db, name, include_requests=True) for name in ("parent", "treatment")]
-    with pytest.raises(ValueError, match="common returned model build"):
-        reports.compare(parent, treatment, prompt_comparison=True)
+    for changes, error in (
+        ({"primitive": "noul"}, "same primitive"),
+        ({"choice_options": 4}, "Choice options"),
+        ({"max_attempts": 1}, "matching saved experiment settings"),
+    ):
+        config = replace(treatment.evidence.config, **changes)
+        mutated = replace(treatment, evidence=replace(treatment.evidence, config=config))
+        with pytest.raises(ValueError, match=error):
+            reports.compare(parent, mutated, prompt_comparison=True)
+
+
+def test_controlled_prompt_comparison_requires_verified_common_build(prompt_runs):
+    with store.open_database(prompt_runs) as db:
+        parent = reports.evaluate(db, "parent", include_requests=True)
+        for build in (None, "typesafe/jev-1.14-20261014"):
+            db.execute("UPDATE jev_attempts SET model_returned=? WHERE experiment_id='treatment' AND article_id='A1'", (build,))
+            treatment = reports.evaluate(db, "treatment", include_requests=True)
+            with pytest.raises(ValueError, match="common returned model build"):
+                reports.compare(parent, treatment, prompt_comparison=True)
 
 
 def test_paired_counts_cover_disagreement_correctness_and_unknowns():

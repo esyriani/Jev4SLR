@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import closing
+from shutil import copyfile
 
 import httpx
 import pytest
@@ -50,13 +51,20 @@ def api_body():
     return make
 
 
-@pytest.fixture
-def research_database(tmp_path):
-    path = tmp_path / "research.sqlite"
+@pytest.fixture(scope="session")
+def research_schema(tmp_path_factory):
+    path = tmp_path_factory.mktemp("schema") / "research.sqlite"
     with closing(sqlite3.connect(path)) as db:
         db.executescript("""
             CREATE TABLE Dataset (DatasetID TEXT PRIMARY KEY, Name TEXT);
             CREATE TABLE Articles (Key TEXT PRIMARY KEY, DatasetID TEXT, Title TEXT, Abstract TEXT,
                                    ScreenedDecision TEXT, FinalDecision TEXT);
         """)
+    return path
+
+
+@pytest.fixture
+def research_database(tmp_path, research_schema):
+    path = tmp_path / research_schema.name
+    copyfile(research_schema, path)
     return path

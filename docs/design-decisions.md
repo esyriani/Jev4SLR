@@ -28,7 +28,7 @@ The TRUSTSE sample uses the capacity-aware allocator on records with a human scr
 | Excluded for missing abstract | 3 | 18 | 21 |
 | Eligible after filtering | 88 | 342 | 430 |
 
-The SQLite snapshot and `data/trustse.csv` have the same counts and label distributions. Every SQLite article has a title and a valid reference. Screening and final decisions agree on all 451 articles. The historical GPT-4 CSV has 530 distinct IDs for each of COT and SELECTION, with no exact matches to the SQLite IDs for either prompt. The 79-record difference between the source counts has no verified article mapping or exclusion reasons. Human reference totals for the historical 530 are unavailable.
+The SQLite snapshot and the TRUSTSE corpus exports have the same counts and label distributions. Every SQLite article has a title and a valid reference. Screening and final decisions agree on all 451 articles. The supplied historical COT and SELECTION matrices each have 530 articles with 109 gold INCLUDE and 421 gold EXCLUDE decisions. The historical outcome CSV has zero exact article-ID matches to SQLite, and the 79-record difference remains unexplained at article level. The aggregate archive uses the existing evaluator and stays separate from Jev results. [TRUSTSE provenance audit](trustse-provenance-audit.md#historical-aggregate-reference)
 
 The experiment fingerprint includes the configuration, prompt hash, and ordered request hashes. SQLite records each attempt and allows one accepted success per experiment and article. Status, resume, export, and evaluation select that success even if a later attempt failed. If there is no success, the latest attempt supplies status and retry information. Retries share the experiment ID and its attempt budget. An intentional repeat uses a new experiment ID with its own attempts and accepted evidence. An interrupted in-flight request can require another request if its response was never saved.
 
@@ -131,7 +131,7 @@ The 30 D2 articles are the units of analysis, and the five repeated results for 
 
 ### Bounded concurrent execution
 
-Use a bounded thread pool because the synchronous HTTPX client supports sharing connections across threads. Workers send and validate one prepared request and return the outcome. Only the coordinator accesses the experiment database and records progress. It commits an attempt before dispatch and commits the completed response independently. The experiment database has no open transaction during network operations. The separate process lock prevents a second executor from scheduling the same work. Exports read persisted sample ordinal. [HTTPX Client API](https://www.python-httpx.org/api/)
+Use a bounded thread pool because the synchronous HTTPX client supports sharing connections across threads. Workers send and validate one prepared request and return the outcome. Only the coordinator accesses the experiment database and records progress. As of Increment 7D, it commits one registration group for the available slots before dispatch. When a worker completes, it writes the outcomes that are already available in one transaction. Workers can continue their independent exchanges during these short transactions. The separate process lock prevents a second executor from scheduling the same work. Exports read persisted sample ordinal. [HTTPX Client API](https://www.python-httpx.org/api/)
 
 ```mermaid
 sequenceDiagram
@@ -141,18 +141,16 @@ sequenceDiagram
     participant HTTP as Shared HTTPX client
     participant Jev as Jev Decisions API
     Runner->>DB: Load frozen plan and accepted attempts
-    loop For each free worker slot
-        Runner->>DB: Commit running attempt
-        Runner->>Pool: Dispatch one article
-    end
+    Runner->>DB: Commit running attempts for free slots
+    Runner->>Pool: Dispatch one request per article
     par First worker completes
         Pool->>HTTP: Send article A
         HTTP->>Jev: Submit one screening question for A
         Jev-->>HTTP: Return decision and usage for A
         HTTP-->>Pool: Return body and timing for A
         Pool-->>Runner: Return outcome for A
-        Runner->>DB: Commit outcome for A
-        Runner->>DB: Commit next eligible attempt
+        Runner->>DB: Commit A and any other available outcomes
+        Runner->>DB: Commit next eligible attempts for freed slots
         Runner->>Pool: Refill the freed slot
     and Another worker is still active
         Pool->>HTTP: Send article B
@@ -181,6 +179,10 @@ Execution settings are separate from inference fingerprints. The append-only exe
 
 Elapsed durations use monotonic clocks. The session log counts completed attempts, retries, 429s, transport timeouts, and HTTP timeout responses separately. Cache headers and provider usage are recorded when available. The report leaves session-wide HTTP overlap and request throughput unavailable if an attempt lacks HTTP timing. Article durations describe the current session even when an article had earlier attempts.
 
+Increment 7D also records session-relative checkpoints for attempt eligibility, registration and commit, task submission and worker start, HTTP start and completion, worker finish, coordinator retrieval, and response persistence and commit. Queue occupancy and utilization use half-open monotonic intervals. The optional HTTP header-send trace separates time before headers from the HTTPX exchange. That interval includes connection setup and transport overhead. SQLite transaction totals separate lock acquisition, statements, and commits, and exclude time an outcome spends waiting for the coordinator. [HTTPCore trace extension](https://www.encode.io/httpcore/extensions/#trace)
+
+At most one group of ready registrations or outcomes is written at a time. The group never exceeds the session concurrency, and the coordinator submits the registered jobs only after commit. Responses remain bounded by the same worker slots while storage catches up. A rollback leaves accepted attempts from prior commits intact and the affected running attempts recoverable. A cooperative stop during a commit drains the bounded work already admitted. SQLite keeps its existing journal, synchronization settings, foreign keys, and schema.
+
 ### Concurrency study
 
 Increment 7C compared concurrency levels 1, 2, 4, 8, and 16 using the frozen E02-D2 and E03-MAYBE-D2 requests. Seed `20261207` determines the order within each of three blocks. Each block contains one run per configuration and level, and the runs execute sequentially. The manifest binds article ordinal and request bytes. An exhausted transient retry budget or 429s on three distinct articles stops admission and preserves saved evidence.
@@ -188,3 +190,7 @@ Increment 7C compared concurrency levels 1, 2, 4, 8, and 16 using the frozen E02
 Concurrency 1 on the same runner supplies the contemporary baseline. Cross-level comparisons pair articles within the same block and average over articles. Increment 7A supplies a separate historical reference compared using pairwise agreement because the repetition counts differ. Three-way screening agreement uses the actual zero-cutoff policy. A binary tie can therefore change screening agreement while leaving the native category unchanged. Build changes are identified in the exports. Within-level stability and effectiveness keep builds separate. Effectiveness is computed independently per repetition at the prespecified grid and frozen cutoffs.
 
 Wall-time speedup uses the ratio of median run durations. HTTP percentiles use linear interpolation, and the scalability table summarizes those run-level percentiles. The recommendation uses the smallest level reaching 90% of the highest median accepted throughput among levels with three complete, single-session, expected-build runs with complete timing evidence and zero reported 429s or response-cache hits. Both configurations met this rule at concurrency 2. The application default remains 1. Runs of 30 articles characterize short-batch performance, and the highest observed overlap fell below the largest configured ceilings. The projections assume unchanged throughput and cost and leave sustained benchmark performance open.
+
+Increment 7D reuses the 7C live design with two independently randomized blocks and distinct experiment IDs. Its offline design uses 30 and 1,000 synthetic articles, a fixed 150 ms MockJev delay and a seeded 50–250 ms delay distribution with the same mean. Three short repetitions capture variation. One sustained repetition per cell limits the runtime. Before and after runs check the exact inference payload and raw MockJev response hashes and the evaluated metrics. Live projections use the same recommendation rule as 7C, with two complete repetitions required at each eligible level.
+
+The 7D study supports concurrency 8 for both frozen TRUSTSE configurations on this host. SQLite commit time was the dominant local bottleneck. Bounded transactions reduced its cost per article, and the separate system-volume control showed that the remaining local limit depends strongly on storage. The live 30-article blocks showed a throughput plateau or decline beyond concurrency 8. Higher transport latency and continued SQLite commit overhead contribute to that result, and provider saturation remains unresolved. The default concurrency and evaluation policies remain unchanged. [7D profiling](../results/evaluation/trustse-cot-openrouter-7d/profiling-report.md) · [7D results](../results/evaluation/trustse-cot-openrouter-7d/optimization-summary.md)

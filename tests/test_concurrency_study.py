@@ -4,21 +4,31 @@ from decimal import Decimal
 
 import pytest
 
-from scripts.concurrency_trustse import BLOCKS, LEVELS, PARENTS, SEED, execution_evidence, schedule
+from scripts.concurrency_trustse import LEVELS, PARENTS, SEED, STUDY_BLOCKS, execution_evidence, schedule
 from jev_screening.execution_log import log_path
+from scripts.profile_execution import intervals
 from scripts.trustse_concurrency_reports import MEASUREMENTS, _scalability, percentile
 from scripts.trustse_stability_reports import _native_and_numeric
 
 
 def test_seeded_blocks_are_complete_and_reproducible():
-    rows = schedule(SEED)
-    assert schedule(SEED) == rows != schedule(SEED + 1)
-    assert len({row["experiment_id"] for row in rows}) == 30
-    for block in range(1, BLOCKS + 1):
-        selected = [row for row in rows if row["block"] == block]
-        assert [row["block_position"] for row in selected] == list(range(1, 11))
-        assert {(row["parent_experiment"], row["concurrency"]) for row in selected} == {
-            (parent, level) for parent in PARENTS for level in LEVELS}
+    identifiers = set()
+    for increment, blocks in STUDY_BLOCKS.items():
+        rows = schedule(SEED, increment)
+        assert schedule(SEED, increment) == rows != schedule(SEED + 1, increment)
+        names = {row["experiment_id"] for row in rows}
+        assert len(names) == 10 * blocks and identifiers.isdisjoint(names)
+        identifiers.update(names)
+        for block in range(1, blocks + 1):
+            selected = [row for row in rows if row["block"] == block]
+            assert [row["block_position"] for row in selected] == list(range(1, 11))
+            assert {(row["parent_experiment"], row["concurrency"]) for row in selected} == {
+                (parent, level) for parent in PARENTS for level in LEVELS}
+
+
+def test_overlap_clips_to_window_and_ends_at_shared_boundaries():
+    assert intervals([(0, 1), (1, 2), (2, 5), (5, 5)], 0, 4) == (1, 1)
+    assert intervals([(0, 4), (2, 3), (3, 6)], 1, 5) == (1.5, 2)
 
 
 @pytest.mark.parametrize("alteration", ["order", "mixed_concurrency", "over_limit"])

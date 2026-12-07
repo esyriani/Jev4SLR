@@ -80,7 +80,7 @@ For authorized live smoke tests, set the key with $env:OPENROUTER_API_KEY = Read
 & $python -m jev_screening export --name E01 --name E02 --output results/trustse-cot-paired.csv
 ~~~
 
-`run` and `resume` accept `--concurrency` as a positive integer and default to 1. The coordinator commits each attempt before dispatch and each response as it arrives. Workers share one HTTPX connection pool for the execution session. The runner refills free slots as they open, and the export follows sample order.
+`run` and `resume` accept `--concurrency` as a positive integer and default to 1. The coordinator commits attempts for available slots before dispatch, then persists completed responses that are already available. Workers share one HTTPX connection pool for the session. The export follows sample order.
 
 ~~~powershell
 & $python -m jev_screening run --name M04 --dataset TRUSTSE --prompt COT --sample $sample --primitive choice --mock --concurrency 4
@@ -198,6 +198,8 @@ To reproduce the offline exports from completed runs, copy `configuration-manife
 
 Increment 6B is temporarily suspended pending the exact TRUSTSE SELECTION prompt from the historical GPT-4 study. The [prompt strategy audit](docs/prompt-strategy-audit.md) records the source search and verified COT comparators.
 
+The supplied historical COT and SELECTION matrices and their computed metrics are archived separately from the Jev runs. The archive covers the historical 530-article population. [Historical reference and population audit](docs/trustse-provenance-audit.md#historical-aggregate-reference)
+
 ## Reproduce the D2 stability experiments
 
 Increment 7A uses five new sequential repetitions each of E02-D2 and E03-MAYBE-D2. `plan` verifies the frozen 5C evidence and fingerprints the ten runs against their parents' exact payloads and article order. Each repetition has its own ID and attempt budget. With live authorization and the key set in `OPENROUTER_API_KEY`, `run` resumes unfinished repetitions and skips accepted successes. The original runs serve as a separate historical reference.
@@ -235,6 +237,24 @@ $scalability = 'results/evaluation/trustse-cot-openrouter-7c'
 ~~~
 
 For offline reproduction, copy `concurrency-manifest.json` and `execution-evidence.jsonl` to a fresh directory and use it for `report` and `plot` against the same SQLite snapshot. The reports include run and attempt timings, matched comparisons, independent evaluations, and conditional cost and time projections.
+
+### Execution bottleneck profiling
+
+Increment 7D profiles SQLite commits and the time requests and results spend waiting. The synthetic benchmark uses MockJev with no credentials. Use fresh output directories and run the compared versions on the same storage volume.
+
+Both live configurations met the short-batch recommendation rule at `--concurrency 8` on the study host. The CLI default is 1. [7D results and limitations](results/evaluation/trustse-cot-openrouter-7d/optimization-summary.md)
+
+```powershell
+$profile = 'results/evaluation/trustse-cot-openrouter-7d'
+& $python -m scripts.profile_execution --output "$profile/offline-optimized" --version '7d-grouped' --levels 16 8 4 2 1
+& $python -m scripts.concurrency_trustse plan --increment 7D --output "$profile/live" --seed 20261208
+# After an offline improvement and a passing test suite, with explicit live authorization and OPENROUTER_API_KEY
+& $python -m scripts.concurrency_trustse run --increment 7D --output "$profile/live"
+& $python -m scripts.concurrency_trustse report --increment 7D --output "$profile/live"
+& $python -m scripts.execution_optimization_reports --root $profile --live "$profile/live"
+```
+
+The archived `baseline-version` contains the instrumented 7C source and the exact optimization inputs. On PowerShell, set `$env:PYTHONPATH` to that directory and run its `profile_execution.py` with the same levels and `--output "$profile/offline-baseline"`. Restore `PYTHONPATH` before running the optimized version. The offline design runs three 30-article repetitions and one 1,000-article repetition per latency distribution and concurrency level.
 
 ## Verify
 

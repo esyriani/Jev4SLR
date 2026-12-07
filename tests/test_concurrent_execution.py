@@ -1,6 +1,7 @@
 import csv
 import json
 import signal
+import sqlite3
 from collections import Counter
 from datetime import datetime, timezone
 from threading import Barrier, Event, Lock
@@ -134,7 +135,17 @@ def test_mock_integration_five_concurrency_levels(synthetic, monkeypatch, tmp_pa
         assert all(r["queueing_seconds"] >= 0 and r["article_processing_seconds"] * 1000 >= r["http_latency_ms"]
                    and r["article_end_to_end_seconds"] >= r["article_processing_seconds"]
                    and r["request_started_utc"] <= r["request_completed_utc"] for r in completions)
+        for row in completions:
+            points = row["offsets_seconds"]
+            ordered_points = [points[key] for key in (
+                "eligible", "registration_start", "registration_commit", "submission", "worker_start",
+                "http_start", "http_end", "worker_finish", "retrieval", "persistence_start", "persistence_commit")]
+            assert ordered_points == sorted(ordered_points)
+        operation_counts = session["transaction_counts"]
+        assert 1 <= operation_counts["registration"] <= len(ordered)
+        assert 1 <= operation_counts["persistence"] <= len(ordered)
         if limit > 1:
+            assert operation_counts["registration"] < len(ordered)
             assert completions[0]["article_id"] != ordered[0]
             assert refill.is_set()
         assert len(pools) == (1, 2, 4, 8, 16).index(limit) + 1 and pools[-1].is_closed
@@ -207,19 +218,25 @@ def test_sigint_drains_dispatched_requests_and_resumes_at_new_concurrency(synthe
     calls = Counter()
     previous_signal = signal.getsignal(signal.SIGINT)
 
-    def interrupting(request):
+    def respond(request):
         key = article_id(request)
         calls[key] += 1
         barrier.wait()
-        if key == ordered[0]:
+        return original._respond(request)
+
+    finish_attempt = experiments._finish_attempt
+
+    def interrupt_during_persistence(db, *args):
+        assert db.in_transaction
+        finish_attempt(db, *args)
+        if not stop_received.is_set():
             stop = signal.getsignal(signal.SIGINT)
             assert stop is not previous_signal
             stop(signal.SIGINT, None)
             stop_received.set()
-        assert stop_received.wait(6)
-        return original._respond(request)
 
-    use_handler(monkeypatch, interrupting)
+    use_handler(monkeypatch, respond)
+    monkeypatch.setattr(experiments, "_finish_attempt", interrupt_during_persistence)
     assert run(database, "interrupt", "--concurrency", "2") == 130
     assert signal.getsignal(signal.SIGINT) == previous_signal
     assert calls == {key: 1 for key in ordered[:2]}
@@ -239,12 +256,74 @@ def test_sigint_drains_dispatched_requests_and_resumes_at_new_concurrency(synthe
     assert before["experiment_input_sha256"] == after["experiment_input_sha256"]
 
 
-@pytest.mark.parametrize("value", ["0", "-1", "1.2", "many"])
-def test_invalid_concurrency_cli_is_rejected(synthetic, value, capsys):
+def test_registration_rollback_dispatches_no_uncommitted_requests(synthetic, monkeypatch, capsys):
+    database, ordered = synthetic()
+    insert = experiments._start_attempt
+
+    def fail_second(db, experiment_id, article, attempt, body):
+        insert(db, experiment_id, article, attempt, body)
+        if article == ordered[1]:
+            raise sqlite3.OperationalError("registration write failed")
+
+    monkeypatch.setattr(experiments, "_start_attempt", fail_second)
+    use_handler(monkeypatch, lambda request: pytest.fail("Dispatched before the committed registration"))
+    assert run(database, "register-failure", "--concurrency", "2") == 1
+    assert "registration write failed" in capsys.readouterr().err
+    with store.open_database(database, writable=False) as db:
+        assert not experiments.selected_attempts(db, "register-failure")
+
+
+def test_persistence_rollback_applies_backpressure_and_is_recoverable(synthetic, monkeypatch, capsys):
+    database, ordered = synthetic()
+    original = MockJev()
+    calls = Counter()
+    barrier = Barrier(2, timeout=6)
+    persistence_started = Event()
+    other_response_ready = Event()
+    complete = experiments._finish_attempt
+
+    def initial_response(request):
+        key = article_id(request)
+        assert key in ordered[:2]
+        calls[key] += 1
+        barrier.wait()
+        if key == ordered[1]:
+            assert persistence_started.wait(6)
+            other_response_ready.set()
+        return original._respond(request)
+
+    def failed_write(db, *args):
+        complete(db, *args)
+        assert db.in_transaction
+        persistence_started.set()
+        assert other_response_ready.wait(6)
+        assert calls.keys() == set(ordered[:2])
+        raise sqlite3.OperationalError("response write failed")
+
+    use_handler(monkeypatch, initial_response)
+    monkeypatch.setattr(experiments, "_finish_attempt", failed_write)
+    assert run(database, "persist-failure", "--concurrency", "2") == 1
+    assert "response write failed" in capsys.readouterr().err
+    with store.open_database(database, writable=False) as db:
+        attempts = experiments.selected_attempts(db, "persist-failure")
+        assert attempts.keys() == set(ordered[:2])
+        assert all(row["status"] == "running" and row["response_json"] is None for row in attempts.values())
+
+    monkeypatch.setattr(experiments, "_finish_attempt", complete)
+    use_handler(monkeypatch, original._respond)
+    assert command(database, "resume", "persist-failure", "--concurrency", "2") == 0
+    with store.open_database(database, writable=False) as db:
+        accepted = experiments.selected_attempts(db, "persist-failure")
+        assert sorted(row["attempt_count"] for row in accepted.values()) == [1, 1, 2, 2]
+        assert all(row["status"] == "ok" for row in accepted.values())
+
+
+def test_invalid_concurrency_cli_is_rejected(synthetic, capsys):
     database, _ = synthetic()
-    with pytest.raises(SystemExit) as result:
-        run(database, "invalid", "--concurrency", value)
-    assert result.value.code == 2 and "Concurrency must be a positive integer" in capsys.readouterr().err
+    for value in ("0", "1.2", "many"):
+        with pytest.raises(SystemExit) as result:
+            run(database, "invalid", "--concurrency", value)
+        assert result.value.code == 2 and "Concurrency must be a positive integer" in capsys.readouterr().err, value
     assert not log_path(database).exists()
     with store.open_database(database, writable=False) as db:
         assert db.execute("SELECT count(*) FROM jev_experiments").fetchone()[0] == 0

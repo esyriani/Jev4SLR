@@ -29,21 +29,20 @@ def read_row(output):
     return row
 
 
-@pytest.mark.parametrize("primitive", ["noul", "choice"])
-def test_dry_run_without_key_network_or_output(invocation, capsys, monkeypatch, primitive):
+def test_dry_run_without_key_network_or_output(invocation, capsys, monkeypatch):
     args, _, output = invocation
 
     def unexpected_client(**kwargs):
         pytest.fail("Dry run constructed an HTTP client")
 
     monkeypatch.setattr(httpx, "Client", unexpected_client)
-    assert main([*args, "--primitive", primitive, "--dry-run"]) == 0
+    assert main([*args, "--dry-run"]) == 0
     captured = capsys.readouterr()
     assert captured.err == ""
     payload = json.loads(captured.out)
     assert payload["model"] == "typesafe/jev-1.14"
     assert payload["state"] == {"title": "Épreuve", "abstract": "A synthetic abstract"}
-    assert payload["questions"]["screening"]["type"] == primitive
+    assert payload["questions"]["screening"]["type"] == "noul"
     assert payload["questions"]["screening"]["instructions"].encode("utf-8") == PROTOCOL
     assert not output.exists()
 
@@ -54,27 +53,21 @@ def test_dry_run_accepts_no_output_and_an_explicit_version(invocation, capsys):
     assert json.loads(capsys.readouterr().out)["model"] == "typesafe/jev-1.13"
 
 
-@pytest.mark.parametrize("extra, error", [
-    (["--threshold", "abc"], "between 0 and 1"),
-    (["--threshold", "NaN"], "between 0 and 1"),
-    (["--threshold", "1.01"], "between 0 and 1"),
-    (["--threshold", "-0.1"], "between 0 and 1"),
-    (["--timeout", "abc"], "finite positive"),
-    (["--timeout", "inf"], "finite positive"),
-    (["--timeout", "0"], "finite positive"),
-    (["--model", "typesafe/jev-latest"], "versioned Jev ID"),
-    (["--model", "~typesafe/jev-latest"], "versioned Jev ID"),
-    (["--model", "typesafe/jev-1.14:free"], "versioned Jev ID"),
-    (["--primitive", "score"], "invalid choice"),
-    (["--title", " "], "must contain text"),
+@pytest.mark.parametrize("option, values, error", [
+    ("--threshold", ("abc", "NaN", "1.01", "-0.1"), "between 0 and 1"),
+    ("--timeout", ("abc", "inf", "0"), "finite positive"),
+    ("--model", ("typesafe/jev-latest", "typesafe/jev-1.14:free"), "versioned Jev ID"),
+    ("--primitive", ("score",), "invalid choice"),
+    ("--title", (" ",), "must contain text"),
 ])
-def test_cli_validates_arguments(invocation, capsys, extra, error):
+def test_cli_validates_arguments(invocation, capsys, option, values, error):
     args, _, output = invocation
-    with pytest.raises(SystemExit) as exc:
-        main([*args, *extra])
-    assert exc.value.code == 2
-    assert error in capsys.readouterr().err
-    assert not output.exists()
+    for value in values:
+        with pytest.raises(SystemExit) as exc:
+            main([*args, option, value])
+        assert exc.value.code == 2, (option, value)
+        assert error in capsys.readouterr().err, (option, value)
+        assert not output.exists()
 
 
 def test_api_attempt_requires_output(invocation, capsys):

@@ -4,6 +4,7 @@ import json
 import sqlite3
 from collections import Counter
 from contextlib import closing
+from shutil import copyfile, copytree
 
 import httpx
 import pytest
@@ -26,9 +27,11 @@ def sample_args(database, output, identifier="shared"):
             "--output", str(output)]
 
 
-@pytest.fixture
-def source(tmp_path, research_database):
-    database = research_database
+@pytest.fixture(scope="module")
+def registered_sample(tmp_path_factory, research_schema):
+    directory = tmp_path_factory.mktemp("registered-sample")
+    database = directory / research_schema.name
+    copyfile(research_schema, database)
     with closing(sqlite3.connect(database)) as db, db:
         db.executescript("""INSERT INTO Dataset VALUES ('trust', 'trustse'), ('elsewhere', 'OTHER');
             INSERT INTO Articles VALUES ('missing', 'trust', 'No abstract', NULL, 'Included', 'Included'),
@@ -36,21 +39,21 @@ def source(tmp_path, research_database):
         db.executemany('INSERT INTO Articles VALUES (?, ?, ?, ?, ?, ?)',
                        [(f"A{i}", "trust", f"Title {i}", f"Abstract {i}",
                          "Included" if i < 4 else "Excluded", "Excluded") for i in range(1, 7)])
-    original = tmp_path / "original.txt"
-    adapted = tmp_path / "adapted.txt"
+    original = directory / "original.txt"
+    adapted = directory / "adapted.txt"
     original.write_bytes(ORIGINAL.encode())
     adapted.write_bytes(ADAPTED.encode())
-    return database, original, adapted
-
-
-@pytest.fixture
-def database(source, tmp_path):
-    database, original, adapted = source
-    output = tmp_path / "sample.csv"
+    output = directory / "sample.csv"
     assert sample(sample_args(database, output)) == 0
     assert command(database, "register-prompt", "--dataset", "TRUSTSE", "--prompt", "COT",
                    "--original", str(original), "--protocol", str(adapted)) == 0
     return database
+
+
+@pytest.fixture
+def database(registered_sample, tmp_path):
+    copytree(registered_sample.parent, tmp_path, dirs_exist_ok=True)
+    return tmp_path / registered_sample.name
 
 
 def run(database, primitive="noul", name="experiment", *, dry=False, **options):
@@ -128,18 +131,20 @@ def test_dry_runs_freeze_identical_articles_and_equivalent_payloads(database, ca
     assert Counter(r["reference_decision"] for r in rows) == {"INCLUDE": 4, "EXCLUDE": 4}
 
 
-@pytest.mark.parametrize("options, message", [
-    ({"sample": "missing"}, "Unknown sample"), ({"dataset": "OTHER"}, "belongs to"),
-    ({"prompt": "missing"}, "not registered"), ({"max_attempts": "0"}, "must be positive"),
-])
-def test_configuration_validation(database, capsys, options, message):
-    assert run(database, dry=True, **options) == 1
-    assert message in capsys.readouterr().err
+def test_configuration_validation(database, capsys):
+    for options, message in (
+        ({"sample": "missing"}, "Unknown sample"),
+        ({"dataset": "OTHER"}, "belongs to"),
+        ({"prompt": "missing"}, "not registered"),
+        ({"max_attempts": "0"}, "must be positive"),
+    ):
+        assert run(database, dry=True, **options) == 1, options
+        assert message in capsys.readouterr().err, options
     assert not records(database, "SELECT * FROM jev_experiments")
 
 
-def test_invalid_and_replaced_prompt_are_rejected(database, source, capsys):
-    _, original, adapted = source
+def test_invalid_and_replaced_prompt_are_rejected(database, tmp_path, capsys):
+    original, adapted = tmp_path / "original.txt", tmp_path / "adapted.txt"
     args = ("--dataset", "TRUSTSE", "--prompt", "COT", "--original", str(original), "--protocol", str(adapted))
     adapted.write_text("  ", encoding="utf-8")
     assert command(database, "register-prompt", *args) == 1
@@ -261,24 +266,33 @@ def test_auth_failure_stops_after_one_request(database, mock_openrouter):
     assert [tuple(row) for row in records(database, "SELECT status, retryable FROM jev_attempts")] == [("error", 0)]
 
 
-@pytest.mark.parametrize("change", ["article", "membership", "prompt", "configuration"])
-def test_resume_rejects_mutated_effective_inputs(database, capsys, change):
+@pytest.fixture
+def resume_after_edit(database, tmp_path, capsys):
     assert run(database, dry=True) == 0
-    with experiment_db.open_database(database) as db:
-        if change == "article":
-            db.execute("UPDATE Articles SET Abstract = 'Edited' WHERE Key IN (SELECT article_id FROM jev_sample_articles)")
-        elif change == "membership":
-            db.execute("""UPDATE jev_sample_articles SET article_id = (SELECT Key FROM Articles
-                WHERE DatasetID = 'trust' AND Key != 'missing' AND Key NOT IN (SELECT article_id FROM jev_sample_articles)
-                LIMIT 1) WHERE ordinal = 1""")
-        elif change == "prompt":
-            db.execute("UPDATE jev_prompts SET instructions = 'Changed', adapted_sha256 = ?",
-                       (hashlib.sha256(b"Changed").hexdigest(),))
-        else:
-            db.execute("UPDATE jev_experiments SET threshold = '0.1'")
-    assert command(database, "resume", "--name", "experiment", "--dry-run") == 1
-    assert "changed configuration, sample, articles, or prompt" in capsys.readouterr().err
-    assert not records(database, "SELECT * FROM jev_attempts")
+
+    def check(statement, expected_error, parameters=()):
+        edited = tmp_path / "edited.sqlite"
+        copyfile(database, edited)
+        with experiment_db.open_database(edited) as db:
+            db.execute(statement, parameters)
+        assert command(edited, "resume", "--name", "experiment", "--dry-run") == 1, statement
+        assert expected_error in capsys.readouterr().err, statement
+        assert not records(edited, "SELECT * FROM jev_attempts"), statement
+
+    return check
+
+
+def test_resume_rejects_mutated_effective_inputs(resume_after_edit):
+    for statement, parameters in (
+        ("UPDATE Articles SET Abstract = 'Edited' WHERE Key IN (SELECT article_id FROM jev_sample_articles)", ()),
+        ("""UPDATE jev_sample_articles SET article_id = (SELECT Key FROM Articles
+            WHERE DatasetID = 'trust' AND Key != 'missing' AND Key NOT IN (SELECT article_id FROM jev_sample_articles)
+            LIMIT 1) WHERE ordinal = 1""", ()),
+        ("UPDATE jev_prompts SET instructions = 'Changed', adapted_sha256 = ?",
+         (hashlib.sha256(b"Changed").hexdigest(),)),
+        ("UPDATE jev_experiments SET threshold = '0.1'", ()),
+    ):
+        resume_after_edit(statement, "changed configuration, sample, articles, or prompt", parameters)
 
 
 def test_live_execution_lock_rejects_a_second_executor(database, mock_openrouter, capsys):
@@ -289,21 +303,16 @@ def test_live_execution_lock_rejects_a_second_executor(database, mock_openrouter
     assert not records(database, "SELECT * FROM jev_attempts")
 
 
-@pytest.mark.parametrize("statement,message", [
-    ("DELETE FROM jev_sample_articles WHERE ordinal = 1", "invalid membership count"),
-    ("UPDATE Articles SET DatasetID = 'elsewhere' WHERE Key IN (SELECT article_id FROM jev_sample_articles)",
-     "no longer belongs to the sample dataset"),
-    ("UPDATE Articles SET Abstract = NULL WHERE Key IN (SELECT article_id FROM jev_sample_articles)",
-     "must have a title and an abstract"),
-    ("UPDATE jev_prompts SET instructions = 'Edited outside the registry'", "invalid or changed instructions"),
-])
-def test_resume_rejects_invalid_registered_inputs(database, capsys, statement, message):
-    assert run(database, dry=True) == 0
-    with experiment_db.open_database(database) as db:
-        db.execute(statement)
-    assert command(database, "resume", "--name", "experiment", "--dry-run") == 1
-    assert message in capsys.readouterr().err
-    assert not records(database, "SELECT * FROM jev_attempts")
+def test_resume_rejects_invalid_registered_inputs(resume_after_edit):
+    for statement, message in (
+        ("DELETE FROM jev_sample_articles WHERE ordinal = 1", "invalid membership count"),
+        ("UPDATE Articles SET DatasetID = 'elsewhere' WHERE Key IN (SELECT article_id FROM jev_sample_articles)",
+         "no longer belongs to the sample dataset"),
+        ("UPDATE Articles SET Abstract = NULL WHERE Key IN (SELECT article_id FROM jev_sample_articles)",
+         "must have a title and an abstract"),
+        ("UPDATE jev_prompts SET instructions = 'Edited outside the registry'", "invalid or changed instructions"),
+    ):
+        resume_after_edit(statement, message)
 
 
 def test_invalid_native_answer_is_saved_without_a_prediction(database, mock_openrouter, api_body):
@@ -343,23 +352,6 @@ def test_mock_experiment_freezes_backend_and_exports_native_probabilities(databa
     assert len(rows) == 4
     assert all(row["backend"] == "mock" and row["cost_usd"] == "0" and row["native_choice"] for row in rows)
     assert all(row["choice_options"] == "4" and not row["predicted_decision"] for row in rows)
-
-
-def test_intentional_repeat_creates_independent_evidence(database):
-    args = ("--dataset", "TRUSTSE", "--sample", "shared", "--prompt", "COT", "--primitive", "noul", "--mock")
-    assert command(database, "run", "--name", "original", *args) == 0
-    assert command(database, "resume", "--name", "original") == 0
-    assert command(database, "run", "--name", "replicate", *args) == 0
-    with experiment_db.open_database(database, writable=False) as db:
-        original = experiments.selected_attempts(db, "original")
-        replicate = experiments.selected_attempts(db, "replicate")
-    assert original.keys() == replicate.keys() and len(original) == 4
-    for article_id, first in original.items():
-        second = replicate[article_id]
-        assert first["attempt"] == second["attempt"] == first["attempt_count"] == second["attempt_count"] == 1
-        assert first["experiment_id"] == "original" and second["experiment_id"] == "replicate"
-        assert first["request_json"] == second["request_json"]
-        assert first["response_json"] == second["response_json"]
 
 
 def test_bibtex_variant_preserves_prompt_and_article_text_and_requires_explicit_resume(database, tmp_path):

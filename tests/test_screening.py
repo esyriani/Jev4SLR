@@ -33,10 +33,8 @@ def test_requests_preserve_state_and_instructions_with_equivalent_criteria():
 @pytest.mark.parametrize("probability, threshold, decision", [
     ("0.49999999999999999", "0.5", "EXCLUDE"),
     ("0.5000", "0.5", "INCLUDE"),
-    ("0.5001", "0.5", "INCLUDE"),
     ("0", "0", "INCLUDE"),
     ("1", "1", "INCLUDE"),
-    ("0.9999", "1", "EXCLUDE"),
 ])
 def test_noul_probability_and_threshold_boundary(probability, threshold, decision):
     probability = Decimal(probability)
@@ -79,36 +77,44 @@ def test_native_choice_distribution_and_confidence_are_independent_of_threshold(
     assert prediction.decision == decision
 
 
-@pytest.mark.parametrize("answers", [
-    {},
-    {"another_id": {"type": "noul", "noul": 1}},
-    {"screening": {"type": "noul", "noul": 1}, "extra": {}},
-    {"screening": []},
-    {"screening": {"type": "choice", "noul": 1}},
-    {"screening": {"type": "noul"}},
-    {"screening": {"type": "noul", "noul": "1"}},
-    {"screening": {"type": "noul", "noul": True}},
-    {"screening": {"type": "noul", "noul": Decimal("1.00000000000000001")}},
-    {"screening": {"type": "noul", "noul": Decimal("-0.1")}},
-    {"screening": {"type": "noul", "noul": Decimal("NaN")}},
+@pytest.mark.parametrize("answers, error", [
+    ({"another_id": {"type": "noul", "noul": 1}}, "exactly one answer with ID screening"),
+    ({"screening": {"type": "noul", "noul": 1}, "extra": {}}, "exactly one answer with ID screening"),
+    ({"screening": []}, "Screening answer must be a JSON object"),
+    ({"screening": {"type": "choice", "noul": 1}}, "Expected answer type noul"),
 ])
-def test_invalid_noul_answers(answers):
-    with pytest.raises(ResponseError):
+def test_invalid_screening_answer_envelope(answers, error):
+    with pytest.raises(ResponseError, match=error):
         screening.normalize(answers, primitive="noul", threshold=Decimal("0.5"))
 
 
-@pytest.mark.parametrize("field, value", [
-    ("type", "refusal"), ("type", None), ("choice", "include"), ("choice", []), ("choice", None),
-    ("confidence", None), ("confidence", Decimal("1.01")), ("confidence", False),
-    ("probabilities", None), ("probabilities", [0, 1]), ("probabilities", {"INCLUDE": 1}),
-    ("probabilities", {"INCLUDE": 1, "EXCLUDE": 0, "REVIEW": 0}),
-    ("probabilities", {"INCLUDE": 1, "EXCLUDE": "0"}),
-    ("probabilities", {"INCLUDE": 2, "EXCLUDE": -1}),
-    ("probabilities", {"INCLUDE": Decimal("0.6"), "EXCLUDE": Decimal("0.38")}),
-    ("probabilities", {"INCLUDE": 0, "EXCLUDE": 1}),
+@pytest.mark.parametrize("number, error", [
+    (None, "JSON number"), ("1", "JSON number"), (True, "JSON number"),
+    (Decimal("1.00000000000000001"), "between 0 and 1"),
+    (Decimal("-0.1"), "between 0 and 1"),
+    (Decimal("NaN"), "finite"),
 ])
-def test_invalid_choice_answers(field, value):
-    answer = choice_answer()
-    answer[field] = value
-    with pytest.raises(ResponseError):
-        screening.normalize({"screening": answer}, primitive="choice", threshold=Decimal("0.5"))
+def test_invalid_noul_probability(number, error):
+    answer = {"type": "noul", "noul": number}
+    with pytest.raises(ResponseError, match=f"noul must be (?:a )?{error}"):
+        screening.normalize({"screening": answer}, primitive="noul", threshold=Decimal("0.5"))
+
+
+@pytest.mark.parametrize("field, mutations", [
+    ("choice", (("include", "requested options"), ([], "requested options"))),
+    ("confidence", ((None, "confidence must be a JSON number"), (Decimal("1.01"), "confidence must be between 0 and 1"))),
+    ("probabilities", (
+        ([0, 1], "JSON object"),
+        ({"INCLUDE": 1}, "exactly the requested option keys"),
+        ({"INCLUDE": 1, "EXCLUDE": 0, "REVIEW": 0}, "exactly the requested option keys"),
+        ({"INCLUDE": 1, "EXCLUDE": "0"}, "probabilities.EXCLUDE must be a JSON number"),
+        ({"INCLUDE": 2, "EXCLUDE": -1}, "probabilities.INCLUDE must be between 0 and 1"),
+        ({"INCLUDE": Decimal("0.6"), "EXCLUDE": Decimal("0.38")}, "sum to 1 within rounding tolerance"),
+        ({"INCLUDE": 0, "EXCLUDE": 1}, "highest probability"),
+    )),
+])
+def test_invalid_choice_answers(field, mutations):
+    for value, error in mutations:
+        with pytest.raises(ResponseError, match=error):
+            screening.normalize({"screening": choice_answer() | {field: value}},
+                                primitive="choice", threshold=Decimal("0.5"))

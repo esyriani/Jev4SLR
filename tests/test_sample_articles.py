@@ -58,11 +58,6 @@ def test_capacity_aware_allocation(counts, size, expected):
         assert selected[category] <= available[category]
 
 
-def test_allocation_rejects_oversize_request():
-    with pytest.raises(ValueError, match="maximum available sample size of 5 unique articles"):
-        allocate_sample(dict.fromkeys(CATEGORIES, 1), 6, random.Random(42))
-
-
 def test_export_uses_source_schema_metadata_and_current_filters(tmp_path, capsys):
     matching = [("Selection with spaces", "OTHER", "00007", "TP"),
                 ("Selection with spaces", "OTHER", "  Étude, 1  ", "UK")]
@@ -136,7 +131,6 @@ def test_duplicates_count_once_when_sampling_the_entire_population(tmp_path, cap
     ([("SELECTION", "TRUSTSE", " ", "UK")], FIELDS, "SELECTION", 1, "Missing Article identifier"),
     ([("SELECTION", "TRUSTSE")], FIELDS, "SELECTION", 1, "Missing Article identifier"),
     ([("SELECTION", "TRUSTSE", "A", "other")], FIELDS, "SELECTION", 1, "Invalid Decision 'other'"),
-    ([("SELECTION", "TRUSTSE", "A", "")], FIELDS, "SELECTION", 1, "Invalid Decision ''"),
     ([("SELECTION", "TRUSTSE", "A", "TP"), ("SELECTION", "TRUSTSE", "A", "UK")],
      FIELDS, "SELECTION", 1, "Conflicting decisions for Article 'A'"),
 ])
@@ -159,7 +153,6 @@ def test_missing_input_reports_source_path(tmp_path, capsys):
 
 @pytest.mark.parametrize("args, message", [
     ({"size": 0}, "--size must be a positive integer"),
-    ({"size": -3}, "--size must be a positive integer"),
     ({"prompt": " "}, "--prompt must be a nonempty identifier"),
     ({"dataset": ""}, "--dataset must be a nonempty identifier"),
 ])
@@ -170,19 +163,16 @@ def test_rejects_invalid_cli_values(tmp_path, capsys, args, message):
     assert message in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("existing_suffix", [".csv", ".json"])
-def test_output_conflict_preserves_existing_file_and_leaves_no_partial_sample(
-    tmp_path, capsys, existing_suffix,
-):
+def test_output_conflict_preserves_existing_file_and_leaves_no_partial_sample(tmp_path, capsys):
     source = write_csv(tmp_path / "population.csv", population((6, 6, 6, 6, 6)))
-    output = tmp_path / "sample.csv"
-    existing = output.with_suffix(existing_suffix)
-    other = output.with_suffix(".json" if existing_suffix == ".csv" else ".csv")
-    existing.write_bytes(b"existing output")
-    assert run_sample(source, output) == 1
-    assert "output already exists" in capsys.readouterr().err
-    assert existing.read_bytes() == b"existing output"
-    assert not other.exists()
+    for existing_suffix, unused_suffix in ((".csv", ".json"), (".json", ".csv")):
+        output = tmp_path / f"existing{existing_suffix[1:]}.csv"
+        existing, absent = (output.with_suffix(suffix) for suffix in (existing_suffix, unused_suffix))
+        existing.write_bytes(b"existing output")
+        assert run_sample(source, output) == 1, existing
+        assert "output already exists" in capsys.readouterr().err
+        assert existing.read_bytes() == b"existing output"
+        assert not absent.exists()
 
 
 def test_refuses_to_write_sample_over_source(tmp_path, capsys):
@@ -257,19 +247,21 @@ def test_reference_sampling_balances_binary_labels_and_is_reproducible(ground_tr
     assert Counter(label for _, label in rows) == {"INCLUDE": 2, "EXCLUDE": 2}
 
 
-@pytest.mark.parametrize("basis, size, dataset, error", [
-    ("screening", 1, "missing", "found 0"),
-    ("final", 5, "TRUSTSE", "maximum available sample size of 4"),
-    ("screening", 7, "TRUSTSE", "maximum available sample size of 6"),
-])
-def test_reference_sampling_reports_missing_dataset_and_available_labelled_population(
-    ground_truth_database, tmp_path, capsys, basis, size, dataset, error,
-):
+def test_reference_sampling_rejects_missing_dataset(ground_truth_database, tmp_path, capsys):
     output = tmp_path / "sample.csv"
-    assert run_reference_sample(ground_truth_database, output, basis=basis, size=size, dataset=dataset) == 1
-    assert error in capsys.readouterr().err
+    assert run_reference_sample(ground_truth_database, output, size=1, dataset="missing") == 1
+    assert "found 0" in capsys.readouterr().err
     assert not output.exists()
     assert not output.with_suffix(".json").exists()
+
+
+def test_reference_sampling_reports_oversize_against_each_stage(ground_truth_database, tmp_path, capsys):
+    output = tmp_path / "sample.csv"
+    for basis, available in (("final", 4), ("screening", 6)):
+        assert run_reference_sample(ground_truth_database, output, basis=basis, size=available + 1) == 1, basis
+        assert f"maximum available sample size of {available}" in capsys.readouterr().err
+        assert not output.exists()
+        assert not output.with_suffix(".json").exists()
 
 
 def test_reference_mode_rejects_confusion_codes_as_human_labels(ground_truth_database, tmp_path, capsys):

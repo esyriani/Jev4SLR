@@ -12,7 +12,7 @@ The current record `7c91e550-bd58-499f-859f-1cb6578a4e18` is Badampudi et al.'s 
 
 ## Label stages
 
-The [PostgreSQL dump](../data/results.sql) and [SQLite snapshot](../data/results.sqlite) match for all 451 TRUSTSE article IDs and both decision columns. Both columns already agree in the dump. The [TRUSTSE TSV](../data/trustse.csv) matches all 451 SQLite records on title, abstract, DOI, BibTeX, and both labels after normalizing line endings.
+The [PostgreSQL dump](../data/results.sql) and [SQLite snapshot](../data/results.sqlite) match for all 451 TRUSTSE article IDs and both decision columns. Both columns already agree in the dump. The newly supplied corpus export is byte-identical to the earlier TSV. Its 451 rows match the SQLite records as a multiset of title, abstract, DOI, BibTeX, and both labels after normalizing line endings and empty fields. The export repeats one `key` value across all rows, so the verification used record contents. [New corpus export](../data/trustse/trustse.csv) · [Earlier export](../data/trustse.csv)
 
 | Current labels in both columns | Articles |
 | --- | ---: |
@@ -23,15 +23,23 @@ Every row records two reviewers and an empty mode. Inclusion rationales are empt
 
 The published review reports distinct title-and-abstract and full-text stages, followed by snowballing and 112 final manuscripts. Equality in the dump therefore establishes when the labels were already equal, while the upstream assignment of stages remains unresolved. No verified stage-level import mapping or adjudication history was available. The experiments measure agreement with the stored benchmark field `Articles.ScreenedDecision`. The field name alone cannot establish that all values came from title-and-abstract screening. [Original review, Sections 3.2.3–3.2.6](https://link.springer.com/article/10.1007/s10664-022-10238-y)
 
+## Historical aggregate reference
+
+The researcher supplied COT and SELECTION matrices with 530 decisions each. Their TP, TN, FP, FN, and collapsed UK counts match the historical outcome export. The supplied matrices also distinguish MAYBE_INCLUDE from MAYBE_EXCLUDE and establish the corresponding gold-label counts in each row. [Archived matrices](../data/reference/trustse-historical/confusion-matrices.csv) · [Corroborating outcome export](../data/final_gpt4_data_parsed_2-30740.csv)
+
+Both MAYBE rows contribute to UK. `UK_POS` sums the gold INCLUDE column across the two rows, and `UK_NEG` sums the gold EXCLUDE column. The metrics use the existing evaluation definitions on the supplied counts. Classification recall and specificity use definite outcomes. Retention recall and prefiltering loss include UK in the relevant-article denominator. [Computed metrics](../data/reference/trustse-historical/metrics.csv) · [Archive provenance](../data/reference/trustse-historical/provenance.json)
+
+These aggregate artifacts are stored outside the Jev experiment registry and evaluation exports. The supplied evidence leaves article-level gold and MAYBE assignments, confidence values, execution metadata, and exact SELECTION wording unresolved. D1 and D2 remain balanced development samples, and Increment 6B remains suspended pending the historical SELECTION prompt. [Prompt strategy audit](prompt-strategy-audit.md)
+
 ## Population counts
 
-| Source | TRUSTSE records | Evidence |
-| --- | ---: | --- |
-| EASE AI-Data benchmark draft | 553 | Local `pub/26.06.EASE.AI-Data/paper/sections/4.bench.tex` lists 112 included and 441 excluded |
-| Historical GPT-4 export | 530 per prompt | COT and SELECTION use the same 530 distinct IDs in [the export](../data/final_gpt4_data_parsed_2-30740.csv) |
-| SRBench draft and current snapshot | 451 | Local `pub/26.ESEM.NIER/paper/sections/3.slrbench.tex` lists the same 91 included and 360 excluded records by count |
-| Complete-text pool in the current snapshot | 430 | Twenty-one records lack abstracts, including three with an INCLUDE reference |
+| Source | INCLUDE | EXCLUDE | Total |
+| --- | ---: | ---: | ---: |
+| EASE AI-Data benchmark draft | 112 | 441 | 553 |
+| Historical COT and SELECTION, per prompt | 109 | 421 | 530 |
+| Current snapshot and corpus export | 91 | 360 | 451 |
+| Current complete-text pool | 88 | 342 | 430 |
 
-The historical CSV supplies experiment outcomes and article IDs. Its IDs have zero exact matches in the current SQLite dump, and it lacks title and DOI fields for alternate matching. The local drafts give population counts and general curation procedures but lack a TRUSTSE-specific row mapping or removal ledger. The 79-record gap therefore remains unresolved. The 21 missing abstracts account only for the filtering from 451 to 430.
+The historical population exceeds the current snapshot by 79 records in total, with 18 more INCLUDE labels and 61 more EXCLUDE labels. These are differences between source totals. The historical outcome CSV has zero exact article-ID matches with the current SQLite snapshot and lacks titles and DOIs for alternate matching. The local drafts describe general curation and give population counts, but the TRUSTSE-specific mapping, removal reasons, and reference stages remain unresolved. The 21 missing abstracts explain the separate reduction from 451 to 430 within the current snapshot.
 
 The authors describe a stage-by-stage manuscript inventory in their replication package. Its Figshare landing page was available, but the download returned an empty response during this audit. An accessible copy of that inventory, the historical ID-to-article mapping, and the upstream TRUSTSE import rules are the evidence needed to resolve which stages the current labels represent and how the populations differ. [Authors' replication package](https://figshare.com/s/dadba2e7b3a6ab71ef18)

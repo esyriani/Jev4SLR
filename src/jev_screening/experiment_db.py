@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
+from time import perf_counter
 
 from .datasets import load_protocol
 from .research import DECISION_COLUMNS, REFERENCE_LABELS, connect, find_dataset
@@ -50,10 +51,18 @@ def open_database(path: Path, *, writable: bool = True):
 
 
 @contextmanager
-def transaction(db: sqlite3.Connection):
+def transaction(db: sqlite3.Connection, *, timing: Counter | None = None, operation: str = ""):
+    started = perf_counter()
     db.execute("BEGIN IMMEDIATE")
+    acquired = perf_counter()
     with db:
         yield
+        committing = perf_counter()
+    if timing is not None:
+        timing[f"{operation}_begin"] += acquired - started
+        timing[f"{operation}_statements"] += committing - acquired
+        timing[f"{operation}_commit"] += perf_counter() - committing
+        timing[f"{operation}_transactions"] += 1
 
 
 def register_sample(db: sqlite3.Connection, sample_id: str, selection: list[tuple[str, str]], metadata: dict):

@@ -1,4 +1,4 @@
-"""Freeze, execute, and evaluate the Increment 7C TRUSTSE concurrency blocks."""
+"""Freeze, execute, and evaluate TRUSTSE concurrency blocks."""
 
 import argparse
 import json
@@ -16,29 +16,31 @@ from scripts.validate_trustse import D2, DESCRIPTIVE, digest, json_bytes, verify
 
 LEVELS = (1, 2, 4, 8, 16)
 BLOCKS = 3
+STUDY_BLOCKS = {"7C": BLOCKS, "7D": 2}
 SEED = 20261207
 MANIFEST = "concurrency-manifest.json"
 SESSION_EVIDENCE = "execution-evidence.jsonl"
 HISTORICAL_FINGERPRINTS = ("experiment_input_sha256", "predictions_sha256", "references_sha256", "prompt_sha256")
 
 
-def schedule(seed: int) -> list[dict]:
+def schedule(seed: int, increment: str = "7C") -> list[dict]:
     rng = random.Random(seed)
     rows = []
-    for block in range(1, BLOCKS + 1):
+    for block in range(1, STUDY_BLOCKS[increment] + 1):
         cells = [(parent, level) for parent in PARENTS for level in LEVELS]
         rng.shuffle(cells)
         for position, (parent, level) in enumerate(cells, 1):
-            rows.append({"experiment_id": f"{parent}-C{level:02d}-R{block:02d}", "parent_experiment": parent,
+            prefix = parent if increment == "7C" else f"{parent}-{increment}"
+            rows.append({"experiment_id": f"{prefix}-C{level:02d}-R{block:02d}", "parent_experiment": parent,
                          "block": block, "block_position": position, "concurrency": level, "repetition": block})
     return rows
 
 
-def plan(database: Path, output: Path, historical: Path, seed: int) -> None:
+def plan(database: Path, output: Path, historical: Path, seed: int, increment: str = "7C") -> None:
     if output.exists():
         raise ValueError(f"Output already exists at {output}.")
     old = read_stability_manifest(historical)
-    groups, ordered = {}, schedule(seed)
+    groups, ordered = {}, schedule(seed, increment)
     with store.open_database(database) as db:
         _, _, sample_csv = verify_sample(db)
         if digest(sample_csv) != old["sample_sha256"]:
@@ -62,7 +64,7 @@ def plan(database: Path, output: Path, historical: Path, seed: int) -> None:
             verify_requests(groups[parent]["parent"]["request_sha256"], candidate.requests)
             cell["experiment_input_sha256"] = candidate.fingerprint
             experiments.dry_run(db, candidate, concurrency=cell["concurrency"])
-    document = {"increment": "7C", "seed": seed, "planned_utc": store.utc_now(), "sample_id": D2,
+    document = {"increment": increment, "seed": seed, "planned_utc": store.utc_now(), "sample_id": D2,
                 "sample_sha256": old["sample_sha256"], "historical_manifest_sha256": digest((historical / "repetition-manifest.json").read_bytes()),
                 "expected_returned_build": EXPECTED_BUILD, "confidence_grid": list(DESCRIPTIVE),
                 "initial_request_budget": len(ordered) * 30, "runs": ordered, "groups": groups}
@@ -70,13 +72,14 @@ def plan(database: Path, output: Path, historical: Path, seed: int) -> None:
         pass
 
 
-def read_manifest(output: Path) -> dict:
+def read_manifest(output: Path, increment: str = "7C") -> dict:
     document = json.loads((output / MANIFEST).read_bytes())
-    if (document["increment"] != "7C" or document["sample_id"] != D2 or document["initial_request_budget"] != 900
+    if (document["increment"] != increment or document["sample_id"] != D2
+            or document["initial_request_budget"] != len(PARENTS) * len(LEVELS) * STUDY_BLOCKS[increment] * 30
             or document["confidence_grid"] != list(DESCRIPTIVE) or document["expected_returned_build"] != EXPECTED_BUILD
             or tuple(document["groups"]) != tuple(PARENTS)
-            or [{k: v for k, v in row.items() if k != "experiment_input_sha256"} for row in document["runs"]] != schedule(document["seed"])):
-        raise ValueError("The 7C schedule or fixed settings differ from the frozen design.")
+            or [{k: v for k, v in row.items() if k != "experiment_input_sha256"} for row in document["runs"]] != schedule(document["seed"], increment)):
+        raise ValueError(f"The {increment} schedule or fixed settings differ from the frozen design.")
     for parent, group in document["groups"].items():
         evidence = group["parent"]
         if (group["frozen_threshold"] != PARENTS[parent] or evidence["config"]["backend"] != "openrouter"
@@ -124,8 +127,8 @@ def execution_evidence(database: Path, output: Path, document: dict, *, frozen: 
     return seen
 
 
-def run(database: Path, output: Path) -> int:
-    document = read_manifest(output)
+def run(database: Path, output: Path, increment: str = "7C") -> int:
+    document = read_manifest(output, increment)
     # Protect the order across runs as well as the runner's per-database execution lock.
     with experiments.execution_lock(output / "block-schedule"), store.open_database(database) as db:
         verify_study(db, document)
@@ -166,18 +169,19 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--historical", type=Path, default=Path("results/evaluation/trustse-cot-openrouter-7a"))
     parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--increment", choices=STUDY_BLOCKS, default="7C")
     args = parser.parse_args(argv)
     try:
         if args.phase == "plan":
-            plan(args.database, args.output, args.historical, args.seed)
+            plan(args.database, args.output, args.historical, args.seed, args.increment)
         elif args.phase == "run":
-            return run(args.database, args.output)
+            return run(args.database, args.output, args.increment)
         elif args.phase == "report":
             from scripts.trustse_concurrency_reports import report
-            report(args.database, args.output)
+            report(args.database, args.output, args.increment)
         else:
             from scripts.trustse_concurrency_reports import plot
-            plot(args.output)
+            plot(args.output, args.increment)
     except (OSError, ValueError, sqlite3.Error) as exc:
         parser.exit(1, f"Error: {exc}\n")
     return 0
