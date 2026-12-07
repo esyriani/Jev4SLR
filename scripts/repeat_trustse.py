@@ -3,14 +3,16 @@
 import argparse
 import json
 import sqlite3
-from dataclasses import asdict, replace
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from time import perf_counter
 
-from jev_screening import evaluation_reports as reports, experiment_db as store, experiments, screening
+from jev_screening import evaluation_reports as reports, experiment_db as store, experiments
+from jev_screening.repeated_inference import freeze_parent, verify_group, verify_repetition, verify_requests
+from jev_screening.study_provenance import digest, json_bytes
 from jev_screening.storage import new_artifacts
-from scripts.validate_trustse import D2, DESCRIPTIVE, digest, frozen_threshold, json_bytes, manifests, verify_sample
+from scripts.validate_trustse import D2, DESCRIPTIVE, frozen_threshold, manifests, verify_sample
 
 PARENTS = {"E02-D2": "0.81", "E03-MAYBE-D2": "0.65"}
 EXPECTED_BUILD = "typesafe/jev-1.14-20261014"
@@ -21,39 +23,6 @@ EVENTS = "execution.jsonl"
 
 def names(parent: str) -> list[str]:
     return [f"{parent}-R{i:02d}" for i in range(1, REPETITIONS + 1)]
-
-
-def verify_requests(expected: dict[str, str], requests: dict[str, bytes]) -> None:
-    if list(expected) != list(requests) or any(digest(value) != expected[key] for key, value in requests.items()):
-        raise ValueError("The ordered articles or inference payloads do not match the frozen requests.")
-    for key, body in requests.items():
-        payload = json.loads(body)
-        if (set(payload) != {"model", "state", "questions", "provider"}
-                or set(payload["state"]) != {"title", "abstract"}
-                or list(payload["questions"]) != [screening.QUESTION_ID]
-                or set(payload["questions"][screening.QUESTION_ID]) != {"type", "criteria", "instructions"}):
-            raise ValueError(f"Unexpected inference fields for article {key!r}.")
-
-
-def freeze_parent(db, parent: str) -> dict:
-    result = reports.evaluate(db, parent, include_text=True, include_requests=True)
-    reports._require_complete([result])
-    config = result.evidence.config
-    members = db.execute("SELECT ordinal, article_id FROM jev_sample_articles WHERE sample_id=? ORDER BY ordinal",
-                         (config.sample,)).fetchall()
-    requests = {row["article_id"]: result.evidence.requests[row["article_id"]] for row in members}
-    hashes = {key: digest(body) for key, body in requests.items()}
-    verify_requests(hashes, requests)
-    if any(json.loads(requests[row["article_id"]])["state"] != {"title": row["title"], "abstract": row["abstract"]}
-           for row in result.articles):
-        raise ValueError(f"Article text differs from the accepted requests for {parent}.")
-    builds = {row["model_returned"] for row in result.articles}
-    if len(builds) != 1 or None in builds:
-        raise ValueError(f"{parent} requires a single identifiable historical build.")
-    fields = ("prompt_sha256", "references_sha256", "experiment_input_sha256", "predictions_sha256")
-    return {"config": asdict(config) | {"threshold": str(config.threshold)},
-            **{key: result.summary[key] for key in fields}, "returned_build": next(iter(builds)),
-            "members": [dict(row) for row in members], "request_sha256": hashes}
 
 
 def prepare_repetitions(db, parent: str, evidence: dict) -> dict[str, str]:
@@ -118,25 +87,6 @@ def read_manifest(output: Path) -> dict:
                 or group["historical"]["config"]["backend"] != "openrouter"):
             raise ValueError(f"Unexpected repetitions or settings for {parent}.")
     return document
-
-
-def verify_repetition(db, name: str, parent: dict, input_sha256: str) -> None:
-    config = experiments.load_config(db, name)
-    encoded = asdict(config) | {"name": parent["config"]["name"], "threshold": str(config.threshold)}
-    saved = db.execute("SELECT input_sha256 FROM jev_experiments WHERE experiment_id=?", (name,)).fetchone()[0]
-    if encoded != parent["config"] or saved != input_sha256:
-        raise ValueError(f"{name} differs from the registered repetition plan.")
-    hashes = parent["request_sha256"]
-    for article_id, request in db.execute("SELECT article_id, request_json FROM jev_attempts WHERE experiment_id=?", (name,)):
-        if digest(request) != hashes.get(article_id):
-            raise ValueError(f"{name} contains an attempt outside its identical-request plan.")
-
-
-def verify_group(db, parent: str, group: dict) -> None:
-    if freeze_parent(db, parent) != group["historical"]:
-        raise ValueError(f"The historical evidence, sample or reference snapshot changed for {parent}.")
-    for name, fingerprint in group["repetitions"].items():
-        verify_repetition(db, name, group["historical"], fingerprint)
 
 
 def run(database: Path, output: Path) -> int:

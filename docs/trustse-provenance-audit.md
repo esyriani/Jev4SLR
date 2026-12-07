@@ -29,7 +29,7 @@ The researcher supplied COT and SELECTION matrices with 530 decisions each. Thei
 
 Both MAYBE rows contribute to UK. `UK_POS` sums the gold INCLUDE column across the two rows, and `UK_NEG` sums the gold EXCLUDE column. The metrics use the existing evaluation definitions on the supplied counts. Classification recall and specificity use definite outcomes. Retention recall and prefiltering loss include UK in the relevant-article denominator. [Computed metrics](../data/reference/trustse-historical/metrics.csv) · [Archive provenance](../data/reference/trustse-historical/provenance.json)
 
-These aggregate artifacts are stored outside the Jev experiment registry and evaluation exports. The supplied evidence leaves article-level gold and MAYBE assignments, confidence values, execution metadata, and exact SELECTION wording unresolved. D1 and D2 remain balanced development samples, and Increment 6B remains suspended pending the historical SELECTION prompt. [Prompt strategy audit](prompt-strategy-audit.md)
+These aggregate artifacts are stored outside the Jev experiment registry and evaluation exports. The aggregate evidence leaves article-level gold and MAYBE assignments, confidence values, and execution metadata unresolved. The researcher subsequently supplied the original SELECTION text. D1 and D2 are balanced development samples. [Prompt strategy audit](prompt-strategy-audit.md)
 
 ## Population counts
 

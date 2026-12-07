@@ -17,7 +17,7 @@ from pathlib import Path
 from threading import Event, current_thread, main_thread
 from time import perf_counter
 
-from . import client, exclusion_formulation, experiment_db as store, screening
+from . import client, experiment_db as store, screening, screening_protocols
 from .execution import Outcome, ScreeningSession
 from .execution_log import ExecutionLog, log_path
 from .research import reference_label
@@ -113,13 +113,19 @@ def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = Fa
             raise ValueError(f"Sample {config.sample!r} belongs to {sample['dataset']!r}, not {config.dataset!r}.")
         config = replace(config, dataset=sample["dataset"], timeout=float(config.timeout))
         prompt = store.read_prompt(db, sample["dataset_id"], config.prompt)
-        formulation = exclusion_formulation.native_criteria(config.prompt, config.primitive, config.choice_options)
+        protocol = screening_protocols.for_request(db, prompt, config.primitive, config.choice_options)
+        criteria = protocol.criteria
         bibtex_field = ", a.Bibtex" if include_bibtex else ""
         members = db.execute(f"""SELECT m.article_id, m.ordinal, a.DatasetID, a.Title, a.Abstract{bibtex_field}
             FROM jev_sample_articles m LEFT JOIN Articles a ON a.Key = m.article_id
             WHERE m.sample_id = ? ORDER BY m.ordinal""", (config.sample,)).fetchall()
         if not members or len(members) != json.loads(sample["metadata_json"])["actual_size"]:
             raise ValueError(f"Sample {config.sample!r} has an invalid membership count.")
+        snapshot = store.experiment_snapshot(sample, config.name)
+        frozen = {entry.article.article_id: entry.article for entry in snapshot.references} if snapshot else {}
+        changed_inputs = f"Experiment {config.name!r} has changed configuration, sample, articles, or prompt."
+        if snapshot is not None and list(frozen) != [row["article_id"] for row in members]:
+            raise ValueError(changed_inputs)
         constructing = perf_counter()
         requests = {}
         for row in members:
@@ -131,12 +137,16 @@ def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = Fa
             payload = screening.build_request(title=title, abstract=abstract, instructions=prompt["instructions"],
                                               primitive=config.primitive, model=config.model,
                                               choice_options=config.choice_options)
-            if formulation is not None:
-                payload["questions"][screening.QUESTION_ID]["criteria"] = formulation
+            payload["questions"][screening.QUESTION_ID]["criteria"] = criteria
             if include_bibtex:
                 bibtex = article_bibtex(row["Bibtex"])
                 if bibtex is not None:
                     payload["state"]["bibtex"] = bibtex
+            if snapshot is not None:
+                original = frozen[row["article_id"]]
+                if ((title, abstract) != (original.title, original.abstract) or
+                        (include_bibtex and payload["state"].get("bibtex") != article_bibtex(original.bibtex))):
+                    raise ValueError(f"{changed_inputs} Article {row['article_id']!r} differs from its frozen content.")
             requests[row["article_id"]] = screening.encode_request(payload)
         fingerprinting = perf_counter()
         provenance = {
@@ -146,12 +156,16 @@ def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = Fa
         }
         if include_bibtex:
             provenance["include_bibtex"] = True
+        if prompt["adapted_file"].startswith(screening_protocols.ARCHIVED_PREFIX):
+            provenance["protocol_sha256"] = protocol.sha256
         fingerprint = hashlib.sha256(json.dumps(provenance, default=str, sort_keys=True).encode()).hexdigest()
         if timing is not None:
             timing.update(request_construction=fingerprinting - constructing, fingerprinting=perf_counter() - fingerprinting)
         saved = db.execute("SELECT input_sha256, prompt_key FROM jev_experiments WHERE experiment_id = ?",
                            (config.name,)).fetchone()
         if saved is None:
+            if snapshot is None:
+                store.freeze_new_experiment_reference(db, sample, config.name, list(requests))
             db.execute("""INSERT INTO jev_experiments
                 (experiment_id, sample_id, prompt_key, model, primitive, threshold, timeout_seconds,
                  max_attempts, input_sha256, created_utc, backend, choice_options)
@@ -160,7 +174,7 @@ def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = Fa
                         str(config.threshold), config.timeout, config.max_attempts, fingerprint, store.utc_now(),
                         config.backend, config.choice_options))
         elif tuple(saved) != (fingerprint, prompt["prompt_key"]) or load_config(db, config.name) != config:
-            raise ValueError(f"Experiment {config.name!r} has changed configuration, sample, articles, or prompt.")
+            raise ValueError(changed_inputs)
     return Plan(config, requests, fingerprint)
 
 
@@ -353,7 +367,7 @@ def _schedule(db, plan: Plan, session: ScreeningSession, connection, pool: Threa
                 "timeout": config.timeout, "choice_options": config.choice_options, "connection": connection}
 
     while active or ready or delayed:
-        admitted = [] if admission_stopped else _register_ready(
+        admitted = [] if admission_stopped or any(task.done() for task in active) else _register_ready(
             db, plan, size - len(active), ready, delayed, log, interrupted)
         dispatch = perf_counter()
         observations = []
@@ -398,6 +412,7 @@ def _schedule(db, plan: Plan, session: ScreeningSession, connection, pool: Threa
                 job = dispatched.job
                 _finish_attempt(db, config.name, job.article_id, job.attempt, outcome)
         persisted = perf_counter()
+        persisted_utc = store.utc_now()
         log.operations["persistence"] += persisted - persisting
         for dispatched, outcome, checkpoints in completed:
             job = dispatched.job
@@ -415,7 +430,7 @@ def _schedule(db, plan: Plan, session: ScreeningSession, connection, pool: Threa
             log.complete_attempt(outcome, article_id=job.article_id, ordinal=job.ordinal, attempt=job.attempt,
                                  request_sha256=dispatched.sha256, ready=job.ready, queued=initialized,
                                  first_dispatch=first_dispatch[job.article_id], dispatch_utc=dispatched.utc,
-                                 persisted=persisted, retry_delay=retry, checkpoints=checkpoints)
+                                 persisted=persisted, persisted_utc=persisted_utc, retry_delay=retry, checkpoints=checkpoints)
             if on_attempt is not None:
                 callback_started = perf_counter()
                 try:
@@ -429,7 +444,7 @@ def _schedule(db, plan: Plan, session: ScreeningSession, connection, pool: Threa
             speed = log.counts["accepted_predictions"] / elapsed
             reporting = perf_counter()
             print(f"{config.name} | Articles {accepted + failed}/{total} complete | Successful {accepted} | Failed {failed} | "
-                  f"Pending {pending} | In flight {len(active)} | Retries {log.counts['retries']} | "
+                  f"Pending {pending} | Outstanding {len(active)} | Retries {log.counts['retries']} | "
                   f"Elapsed {elapsed:.1f}s | {speed:.2f} accepted/s", flush=True)
             log.operations["progress"] += perf_counter() - reporting
     return admission_stopped
@@ -496,7 +511,7 @@ def export_results(db: sqlite3.Connection, names: list[str], output: Path, *, in
         # Validate the current inputs against the experiment before joining local human labels.
         prepare(db, config, include_bibtex=include_bibtex)
         selected = selected_attempts(db, config.name)
-        for article in store.sample_references(db, config.sample):
+        for article in store.sample_references(db, config.sample, experiment=config.name):
             article_id = article["article_id"]
             reference = reference_label(article_id, article["ScreenedDecision"], "screening")
             attempt = selected.get(article_id)

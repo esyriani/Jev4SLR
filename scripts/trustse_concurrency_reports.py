@@ -13,10 +13,12 @@ from statistics import median
 from jev_screening import evaluation_reports as reports, experiment_db as store, experiments, screening
 from jev_screening.storage import csv_bytes, new_artifacts
 from scripts.concurrency_trustse import BLOCKS, LEVELS, PARENTS, SESSION_EVIDENCE, STUDY_BLOCKS, execution_evidence, read_manifest, verify_study
-from scripts.stability_metrics import CONFIDENCES, direction, distribution_stability, numeric_summary
-from scripts.trustse_stability_reports import (_average, _build, _cache_usage, _cohorts, _complete_rows, _measurement_values,
-                                             _native_and_numeric, _number, _operational, _prediction_rows)
-from scripts.trustse_validation_reports import _ranking
+from jev_screening.stability import CONFIDENCES, direction, distribution_stability, numeric_summary
+from jev_screening.repetition_reports import (add_native_diagnostics, add_operational_diagnostics, average_field,
+                                             build_cohorts, cache_usage, complete_rows, numeric_value,
+                                             prediction_rows, probability_fields, returned_build)
+from scripts.repeat_trustse import REPETITIONS
+from jev_screening.screening_analysis import ranking_diagnostics
 
 LATENCIES = ("http_latency_ms", "article_processing_seconds", "article_end_to_end_seconds", "queueing_seconds")
 MEASUREMENTS = ("actual_maximum_in_flight", "mean_in_flight", "wall_seconds", "initialization_seconds", "finalization_seconds",
@@ -85,14 +87,14 @@ def _execution(db, design, evidence, events, tables, expected_build):
              "provider": row["provider"], "http_status": row["http_status"], "response_id": row["response_id"],
              "request_sha256": evidence["request_sha256"][key[0]], "session_id": telemetry.get("session_id"),
              "cache_headers": json.dumps(telemetry["cache_headers"]) if telemetry.get("cache_headers") else None,
-             "cache_token_usage": json.dumps(usage) if (usage := _cache_usage(row)) else None,
+             "cache_token_usage": json.dumps(usage) if (usage := cache_usage(row)) else None,
              "http_latency_ms": row["latency_ms"], **{field: telemetry.get(field) for field in (
                  "dispatch_utc", "request_started_utc", "request_completed_utc", "persisted_utc", "queueing_seconds",
                  "article_processing_seconds", "article_end_to_end_seconds", "timed_out", "retry_after_seconds")}})
     accepted = [row for row in rows if row["status"] == "ok"]
     if len({row["article_id"] for row in accepted}) != len(accepted):
         raise ValueError(f"Duplicate accepted evidence in {name}.")
-    builds = {_build(row) for row in accepted}
+    builds = {returned_build(row) for row in accepted}
     sessions = len(starts)
     complete = len(accepted) == len(ordinal) and all(row["http_status"] == 200 and row["response_id"] and row["response_json"]
                                                      for row in accepted)
@@ -120,7 +122,7 @@ def _execution(db, design, evidence, events, tables, expected_build):
             "retry_count": retries, "failure_rate": _ratio(failed, attempts), "retry_rate": _ratio(retries, attempts),
             "returned_builds": "|".join(sorted(builds)), "providers": "|".join(sorted({row["provider"] or "unreported" for row in accepted})),
             "response_cache_status_reported": len(cache_statuses), "response_cache_hits": cache_statuses.count("HIT"),
-            "cache_token_usage_reported": sum(bool(_cache_usage(row)) for row in rows)}
+            "cache_token_usage_reported": sum(bool(cache_usage(row)) for row in rows)}
     for key in ("initialization_seconds", "finalization_seconds"):
         data[key] = sum(row[key] for row in ends) if ends else None
     for key in ("input_tokens", "output_tokens", "cost_usd"):
@@ -194,7 +196,7 @@ def _scalability(tables, expected_build, blocks=BLOCKS):
 
 def _cross(tables, contexts, cells, execution, blocks):
     for parent, root in contexts.items():
-        fields = (*_measurement_values(root["choice_options"]), *CONFIDENCES)
+        fields = (*probability_fields(root["choice_options"]), *CONFIDENCES)
         for level in LEVELS[1:]:
             rows = []
             for block in range(1, blocks + 1):
@@ -210,14 +212,14 @@ def _cross(tables, contexts, cells, execution, blocks):
                         comparison.update({f"{prefix}_{field}": row.get(field) for field in (
                             "experiment_id", "experiment_input_sha256", "model_returned", "native_choice", "attempt_timestamp_utc", *fields)})
                     old, new = baseline["native_choice"], observed["native_choice"]
-                    comparable = _build(baseline) == _build(observed) != "unreported"
-                    jsd = distribution_stability([tuple(_number(row, field) for field in _measurement_values(root["choice_options"]))
+                    comparable = returned_build(baseline) == returned_build(observed) != "unreported"
+                    jsd = distribution_stability([tuple(numeric_value(row, field) for field in probability_fields(root["choice_options"]))
                                                  for row in (baseline, observed)])["mean_pairwise_jsd"]
                     rows.append({**comparison, "same_known_build": comparable, "native_agreement": old == new,
                                  "directional_agreement": direction(old) == direction(new),
                                  "screening_agreement": baseline["screening_decision"] == observed["screening_decision"], "jsd_bits": jsd,
-                                 **{f"absolute_difference_{field}": abs(_number(observed, field) - _number(baseline, field))
-                                    if _number(observed, field) is not None and _number(baseline, field) is not None else None for field in fields}})
+                                 **{f"absolute_difference_{field}": abs(numeric_value(observed, field) - numeric_value(baseline, field))
+                                    if numeric_value(observed, field) is not None and numeric_value(baseline, field) is not None else None for field in fields}})
             tables["cross-concurrency-comparison"].extend(rows)
             for build in sorted({row["concurrent_model_returned"] for row in rows if row["same_known_build"]}):
                 subset = [r for r in rows if r["same_known_build"] and r["concurrent_model_returned"] == build]
@@ -232,7 +234,7 @@ def _cross(tables, contexts, cells, execution, blocks):
                                 *(f"absolute_difference_{field}" for field in fields))
                     tables[tab].append({**root, "concurrency": level, "returned_build": build, "reference_decision": reference,
                                        "articles_with_all_block_pairs": len(article_pairs), "same_build_pairs_observed": sum(map(len, grouped.values())),
-                                       **{f"mean_{field}": _average([{field: _average(group, field)} for group in article_pairs], field)
+                                       **{f"mean_{field}": average_field([{field: average_field(group, field)} for group in article_pairs], field)
                                           for field in measures}})
                 labels = tuple(screening.choice_criteria(root["choice_options"]))
                 counts = Counter((row["reference_decision"], row["control_native_choice"], row["concurrent_native_choice"]) for row in subset)
@@ -304,18 +306,18 @@ def report(database: Path, output: Path, increment: str = "7C"):
                        "references_sha256": evidence["references_sha256"], "prompt_sha256": evidence["prompt_sha256"],
                        "model": evidence["config"]["model"], "backend": evidence["config"]["backend"],
                        "choice_options": evidence["config"]["choice_options"]}
-            originals[parent] = _prediction_rows(reports.evaluate(db, parent, include_text=True), evidence, members, context,
+            originals[parent] = prediction_rows(reports.evaluate(db, parent, include_text=True), evidence, members, context,
                                                  experiments.selected_attempts(db, parent), {}, None)
             contexts[parent] = context
             historical = {}
             for index, name in enumerate(group["historical_7a"], 1):
-                historical[name] = _prediction_rows(reports.evaluate(db, name), evidence, members, context,
+                historical[name] = prediction_rows(reports.evaluate(db, name), evidence, members, context,
                                                     experiments.selected_attempts(db, name), {}, index)
-            for build, cohort in _cohorts(historical, tuple(historical)):
-                _native_and_numeric(tables, {**context, "period": "7A", "concurrency": 1, "returned_build": build,
+            for build, cohort in build_cohorts(historical, tuple(historical)):
+                add_native_diagnostics(tables, {**context, "period": "7A", "concurrency": 1, "returned_build": build,
                                     "repetitions_planned": len(historical), "repetitions_in_cohort": len(cohort),
                                     "cohort_experiments": "|".join(cohort)}, historical, originals[parent], cohort,
-                                    context["choice_options"], policy_screening=True)
+                                    context["choice_options"], policy_screening=True, repeat_columns=REPETITIONS)
 
         for plan in manifest["runs"]:
             name, parent, level = (plan[field] for field in ("experiment_id", "parent_experiment", "concurrency"))
@@ -328,7 +330,7 @@ def report(database: Path, output: Path, increment: str = "7C"):
             result = reports.evaluate(db, name)
             telemetry = {key: {**row, "observed_utc": row.get("request_completed_utc")} for key, row in attempt_events.items()}
             attempts = experiments.selected_attempts(db, name)
-            predictions = _prediction_rows(result, evidence, members, context | plan | {"started_utc": measured["started_utc"]},
+            predictions = prediction_rows(result, evidence, members, context | plan | {"started_utc": measured["started_utc"]},
                                            attempts, telemetry, plan["repetition"])
             for key, row in predictions.items():
                 event = telemetry.get((name, key, row["selected_attempt"]), {})
@@ -337,7 +339,7 @@ def report(database: Path, output: Path, increment: str = "7C"):
             tables[f"predictions-{increment.lower()}"].extend(predictions.values())
             native[name] = cells[parent, level, plan["block"]] = predictions
             levels[parent, level].append(name)
-            builds = {_build(row) for row in _complete_rows(predictions.values())}
+            builds = {returned_build(row) for row in complete_rows(predictions.values())}
             build = "|".join(sorted(builds))
             if builds - {manifest["expected_returned_build"]}:
                 print(f"Warning: {name} returned {build}; expected {manifest['expected_returned_build']}.")
@@ -354,15 +356,15 @@ def report(database: Path, output: Path, increment: str = "7C"):
                     raise ValueError(f"Native evaluation differs at threshold zero for {name} {key}.")
             if comparable:
                 tables["ranking-diagnostics"].extend({**context, **plan, "returned_build": build, "started_utc": measured["started_utc"], **r}
-                    for r in _ranking(result.articles, context["choice_options"]))
+                    for r in ranking_diagnostics(result.articles, context["choice_options"]))
 
     for (parent, level), names in levels.items():
         relevant = {name: native[name] for name in names}
-        for build, cohort in _cohorts(relevant, tuple(names)):
+        for build, cohort in build_cohorts(relevant, tuple(names)):
             keys = {**contexts[parent], "period": increment, "concurrency": level, "returned_build": build,
                     "repetitions_planned": blocks, "repetitions_in_cohort": len(cohort), "cohort_experiments": "|".join(cohort)}
-            _native_and_numeric(tables, keys, relevant, originals[parent], cohort, keys["choice_options"], policy_screening=True)
-            _operational(tables, keys, evaluations[parent, level], originals[parent], cohort)
+            add_native_diagnostics(tables, keys, relevant, originals[parent], cohort, keys["choice_options"], policy_screening=True, repeat_columns=REPETITIONS)
+            add_operational_diagnostics(tables, keys, evaluations[parent, level], originals[parent], cohort)
 
     _aggregate_effectiveness(tables)
     _cross(tables, contexts, cells, execution, blocks)

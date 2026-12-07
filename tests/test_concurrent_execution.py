@@ -273,6 +273,29 @@ def test_registration_rollback_dispatches_no_uncommitted_requests(synthetic, mon
         assert not experiments.selected_attempts(db, "register-failure")
 
 
+def test_interruption_after_registration_and_before_dispatch_preserves_attempt_budget(synthetic, monkeypatch):
+    database, ordered = synthetic()
+    submit = experiments.ThreadPoolExecutor.submit
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(experiments.ThreadPoolExecutor, "submit", interrupted)
+    use_handler(monkeypatch, lambda request: pytest.fail("An interrupted registration sent an HTTP request."))
+    assert run(database, "between-registration-and-dispatch", "--concurrency", "2") == 130
+    with store.open_database(database, writable=False) as db:
+        pending = experiments.selected_attempts(db, "between-registration-and-dispatch")
+        assert pending.keys() == set(ordered[:2])
+        assert all(row["status"] == "running" and row["attempt"] == 1 for row in pending.values())
+    monkeypatch.setattr(experiments.ThreadPoolExecutor, "submit", submit)
+    use_handler(monkeypatch, MockJev()._respond)
+    assert command(database, "resume", "between-registration-and-dispatch", "--concurrency", "2") == 0
+    with store.open_database(database, writable=False) as db:
+        accepted = experiments.selected_attempts(db, "between-registration-and-dispatch")
+        assert [accepted[key]["attempt"] for key in ordered] == [2, 2, 1, 1]
+        assert all(row["status"] == "ok" for row in accepted.values())
+
+
 def test_persistence_rollback_applies_backpressure_and_is_recoverable(synthetic, monkeypatch, capsys):
     database, ordered = synthetic()
     original = MockJev()

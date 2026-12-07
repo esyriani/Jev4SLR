@@ -59,7 +59,7 @@ class ExecutionLog:
 
     def complete_attempt(self, outcome: Outcome, *, article_id: str, ordinal: int, attempt: int, request_sha256: str,
                          ready: float, queued: float, first_dispatch: float, dispatch_utc: str,
-                         persisted: float, retry_delay: float | None, checkpoints: dict) -> None:
+                         persisted: float, persisted_utc: str, retry_delay: float | None, checkpoints: dict) -> None:
         exchange = outcome.exchange
         timing = exchange.timing
         if timing is not None:
@@ -81,7 +81,7 @@ class ExecutionLog:
                                persistence_commit=persisted, **checkpoints)
         self.write("attempt_completed", article_id=article_id, sample_ordinal=ordinal, attempt=attempt, request_sha256=request_sha256,
                    dispatch_utc=dispatch_utc, request_started_utc=timing.started_utc if timing else None,
-                   request_completed_utc=timing.ended_utc if timing else None, persisted_utc=utc_now(),
+                   request_completed_utc=timing.ended_utc if timing else None, persisted_utc=persisted_utc,
                    http_latency_ms=exchange.latency_ms, queueing_seconds=max(0.0, timing.started - ready) if timing else None,
                    article_processing_seconds=persisted - first_dispatch if terminal else None,
                    article_end_to_end_seconds=persisted - queued if terminal else None,

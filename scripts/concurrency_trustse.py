@@ -2,17 +2,19 @@
 
 import argparse
 import json
-import random
 import sqlite3
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
 from jev_screening import evaluation_reports as reports, experiment_db as store, experiments
+from jev_screening.concurrency_study import randomized_schedule, read_execution_evidence
+from jev_screening.repeated_inference import verify_group, verify_repetition, verify_requests
+from jev_screening.study_provenance import digest, json_bytes
 from jev_screening.execution_log import log_path
 from jev_screening.storage import new_artifacts
-from scripts.repeat_trustse import EXPECTED_BUILD, PARENTS, read_manifest as read_stability_manifest, verify_group, verify_repetition, verify_requests
-from scripts.validate_trustse import D2, DESCRIPTIVE, digest, json_bytes, verify_sample
+from scripts.repeat_trustse import EXPECTED_BUILD, PARENTS, read_manifest as read_stability_manifest
+from scripts.validate_trustse import D2, DESCRIPTIVE, verify_sample
 
 LEVELS = (1, 2, 4, 8, 16)
 BLOCKS = 3
@@ -24,16 +26,8 @@ HISTORICAL_FINGERPRINTS = ("experiment_input_sha256", "predictions_sha256", "ref
 
 
 def schedule(seed: int, increment: str = "7C") -> list[dict]:
-    rng = random.Random(seed)
-    rows = []
-    for block in range(1, STUDY_BLOCKS[increment] + 1):
-        cells = [(parent, level) for parent in PARENTS for level in LEVELS]
-        rng.shuffle(cells)
-        for position, (parent, level) in enumerate(cells, 1):
-            prefix = parent if increment == "7C" else f"{parent}-{increment}"
-            rows.append({"experiment_id": f"{prefix}-C{level:02d}-R{block:02d}", "parent_experiment": parent,
-                         "block": block, "block_position": position, "concurrency": level, "repetition": block})
-    return rows
+    return randomized_schedule(PARENTS, LEVELS, STUDY_BLOCKS[increment], seed,
+                               tag="" if increment == "7C" else increment)
 
 
 def plan(database: Path, output: Path, historical: Path, seed: int, increment: str = "7C") -> None:
@@ -53,7 +47,7 @@ def plan(database: Path, output: Path, historical: Path, seed: int, increment: s
             historical_runs = {}
             for name in group["repetitions"]:
                 report = reports.evaluate(db, name)
-                reports._require_complete([report])
+                reports.require_complete([report])
                 historical_runs[name] = {field: report.summary[field] for field in HISTORICAL_FINGERPRINTS}
             groups[parent] = {"parent": evidence, "frozen_threshold": group["frozen_threshold"], "historical_7a": historical_runs}
         for cell in ordered:
@@ -106,25 +100,7 @@ def verify_study(db, document):
 def execution_evidence(database: Path, output: Path, document: dict, *, frozen: bool = True) -> list[dict]:
     source = output / SESSION_EVIDENCE
     path = source if frozen and source.exists() else log_path(database)
-    if not path.exists():
-        return []
-    names = {row["experiment_id"]: row for row in document["runs"]}
-    seen = []
-    with path.open(encoding="utf-8") as file:
-        for line in file:
-            row = json.loads(line)
-            if (name := row["experiment_id"]) not in names:
-                continue
-            design = names[name]
-            if (row["configured_concurrency"] != design["concurrency"] or row["backend"] != "openrouter"
-                    or row["experiment_input_sha256"] != design["experiment_input_sha256"]
-                    or (row.get("actual_maximum_in_flight") or 0) > design["concurrency"]):
-                raise ValueError(f"Execution settings or measurements do not match the frozen plan for {name}.")
-            seen.append(row)
-    starts = list(dict.fromkeys(row["experiment_id"] for row in seen if row["event"] == "session_started"))
-    if starts != list(names)[:len(starts)]:
-        raise ValueError("Execution order differs from the randomized block schedule.")
-    return seen
+    return read_execution_evidence(path, document["runs"], backend="openrouter")
 
 
 def run(database: Path, output: Path, increment: str = "7C") -> int:

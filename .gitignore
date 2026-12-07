@@ -16,3 +16,4 @@ request.json
 response.json
 *.jev-lock
 *.jev-execution.jsonl
+*.jev-protocols/

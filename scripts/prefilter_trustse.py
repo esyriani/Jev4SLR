@@ -9,8 +9,10 @@ from pathlib import Path
 from jev_screening import evaluation_reports as reports, exclusion_formulation as formulation, experiment_db as store, experiments, screening
 from jev_screening.datasets import REFERENCES_COLUMNS, load_protocol, protocol_diff
 from jev_screening.research import REFERENCE_LABELS
+from jev_screening.reference_snapshots import fingerprint
 from jev_screening.storage import csv_bytes, new_artifacts
-from scripts.validate_trustse import D1, D2, digest, json_bytes
+from jev_screening.study_provenance import digest, json_bytes
+from scripts.validate_trustse import D1, D2
 
 SAMPLES = {"D1": (D1, ""), "D2": (D2, "-D2")}
 CONFIGURATIONS = ("E02", "E03-MAYBE", "E04", "E05", "E06", "E07")
@@ -41,7 +43,7 @@ def sample_provenance(db, data: Path) -> dict:
             raise ValueError(f"{label} membership or labels do not match the saved sample artifact.")
         result[label] = {"sample_id": sample_id, "sample_sha256": sha,
                          "members": [row["article_id"] for row in rows],
-                         "references_sha256": reports._fingerprint({row["article_id"]: row["ScreenedDecision"] for row in rows})}
+                         "references_sha256": fingerprint({row["article_id"]: row["ScreenedDecision"] for row in rows})}
     if set(result["D1"]["members"]) & set(result["D2"]["members"]):
         raise ValueError("The two TRUSTSE development samples must be disjoint.")
     return result
@@ -68,7 +70,7 @@ def plan(database: Path, output: Path) -> None:
             for model in CONFIGURATIONS[:4]:
                 name = model + suffix
                 report = reports.evaluate(db, name, include_requests=True)
-                reports._require_complete([report])
+                reports.require_complete([report])
                 if (report.summary["references_sha256"] != samples[sample_label]["references_sha256"]
                         or report.summary["sample_id"] != samples[sample_label]["sample_id"]
                         or report.summary["backend"] != "openrouter"

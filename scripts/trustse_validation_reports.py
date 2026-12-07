@@ -4,99 +4,26 @@ import json
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
-from statistics import mean, median
+from statistics import mean
 
 from jev_screening import evaluation as policy, evaluation_reports as reports, experiment_db as store, experiments, screening
+from jev_screening.screening_analysis import (STATS, compatible_builds, confusion, distribution, pool_confusion,
+                                               ranking_diagnostics, ranking_metrics, returned_builds)
 from jev_screening.storage import csv_bytes, new_artifacts
-from scripts.validate_trustse import DESCRIPTIVE, PARENTS, digest, frozen_threshold, manifests, verify_d1, verify_request, verify_sample
+from jev_screening.study_provenance import digest, verify_request
+from scripts.validate_trustse import DESCRIPTIVE, PARENTS, frozen_threshold, manifests, verify_d1, verify_sample
 
 CONTRASTS = (("E02", "E04"), ("E03-MAYBE", "E05"))
 DIRECTION_PAIRS = (("E02", "E03-MAYBE"), ("E04", "E05"))
 METRICS = (*reports.CONFUSION_FIELDS, *reports.METRIC_FIELDS)
 CONTEXT = ("sample", "parent_experiment", "analysis_point", "returned_builds")
 TEXT_FIELDS = ("title", "abstract")
-STATS = ("count", "mean", "median", "minimum", "maximum")
-
-
-def ranking_metrics(scored, *, brier: bool = False) -> dict:
-    """Pairwise AUROC and noninterpolated AP with tied scores grouped."""
-    observations = list(scored)
-    positive = [score for score, label in observations if label]
-    negative = [score for score, label in observations if not label]
-    auc, ap = None, None
-    if positive and negative:
-        wins = sum(2 * (pos > neg) + (pos == neg) for pos in positive for neg in negative)
-        auc = wins / (2 * len(positive) * len(negative))
-        groups = Counter(observations)
-        seen_positive, seen = 0, 0
-        ap = 0.0
-        for score in sorted({score for score, _ in groups}, reverse=True):
-            added_positive = groups[score, True]
-            seen_positive += added_positive
-            seen += added_positive + groups[score, False]
-            ap += (added_positive / len(positive)) * (seen_positive / seen)
-    loss = mean((score - int(label)) ** 2 for score, label in observations) if brier and observations else None
-    return {"N_positive": len(positive), "N_negative": len(negative), "AUROC": auc,
-            "average_precision": ap, "Brier": loss}
-
-
-def confusion(rows) -> policy.Confusion:
-    counts = Counter(row["confusion_category"] for row in rows)
-    uk_pos = sum(row["confusion_category"] == policy.UK and row["reference_decision"] == screening.INCLUDE for row in rows)
-    return policy.Confusion(counts["TP"], counts["TN"], counts["FP"], counts["FN"], uk_pos, counts[policy.UK] - uk_pos)
-
-
-def returned_builds(report: reports.Report) -> set:
-    return {row["model_returned"] for row in report.articles if row["evaluation_status"] == "evaluated"}
-
-
-def compatible_builds(first: reports.Report, second: reports.Report) -> bool:
-    left, right = returned_builds(first), returned_builds(second)
-    return left == right and len(left) == 1 and bool(next(iter(left)))
-
-
-def pool_confusion(first: reports.Report, second: reports.Report) -> policy.Confusion:
-    fields = ("dataset", "backend", "model", "primitive", "choice_options", "prompt", "prompt_sha256",
-              "reference_source", *reports.POLICY_FIELDS)
-    if any(first.summary[field] != second.summary[field] for field in fields) or not compatible_builds(first, second):
-        raise ValueError("The pooled reports have incompatible configurations, evaluation policies, or returned builds.")
-    rows = first.articles + second.articles
-    if (len({row["article_id"] for row in rows}) != len(rows)
-            or any(row["evaluation_status"] != "evaluated" for row in rows)):
-        raise ValueError("Pooling requires distinct articles and complete evaluations.")
-    return confusion(rows)
-
-
-def distribution(values) -> dict:
-    data = list(values)
-    return dict(zip(STATS, (len(data), mean(data), median(data), min(data), max(data)))) if data else dict.fromkeys(STATS) | {"count": 0}
 
 
 def _point_thresholds(points: dict, parent: str) -> dict:
     selected = frozen_threshold(points, parent)
     special = {"frozen": selected} if selected is not None else {}
     return {"native": None, **special, **{f"tau-{value}": Decimal(value) for value in DESCRIPTIVE}}
-
-
-def _ranking(rows: list[dict], options: int) -> list[dict]:
-    def get(row, field):
-        return Decimal(row[f"probability_{field}"])
-
-    scores = {"P(INCLUDE)": lambda row: get(row, "include")}
-    if options == 4:
-        scores.update({
-            "P(INCLUDE)+P(MAYBE_INCLUDE)": lambda row: get(row, "include") + get(row, "maybe_include"),
-            "P(INCLUDE)-P(EXCLUDE)": lambda row: get(row, "include") - get(row, "exclude"),
-            "1-P(EXCLUDE)": lambda row: 1 - get(row, "exclude"),
-        })
-    result = [{"score": label, "positive_class": "INCLUDE",
-               **ranking_metrics(((score(row), row["reference_decision"] == "INCLUDE") for row in rows),
-                                 brier=options == 2)} for label, score in scores.items()]
-    exclude = ranking_metrics((get(row, "exclude"), row["reference_decision"] == "EXCLUDE")
-                              for row in rows if row["native_choice"] == "EXCLUDE")
-    result.append({"score": "P(EXCLUDE) among native EXCLUDE", "positive_class": "TN",
-                   **exclude, "average_precision": None})
-    return result
 
 
 def _context(report: reports.Report, sample: str, parent: str, point: str) -> dict:
@@ -259,7 +186,7 @@ def report_validation(database: Path, output: Path) -> None:
             for point, threshold in _point_thresholds(points, parent).items():
                 left = reports.evaluate(db, parent, threshold)
                 right = reports.evaluate(db, child, threshold, include_text=True, include_requests=True)
-                reports._require_complete([left, right])
+                reports.require_complete([left, right])
                 verify_d1(left, frozen, points[parent])
                 if (right.summary["prompt_sha256"] != frozen["prompt_sha256"]
                         or right.summary["references_sha256"] != preflight["reference_sha256"]
@@ -281,7 +208,7 @@ def report_validation(database: Path, output: Path) -> None:
         confidence.extend({**detail_context, **row} for row in groups)
         if context["analysis_point"] == "native":
             native.extend({**detail_context, **row} for row in categories)
-            rankings.extend({**detail_context, **row} for row in _ranking(report.articles, report.summary["choice_options"]))
+            rankings.extend({**detail_context, **row} for row in ranking_diagnostics(report.articles, report.summary["choice_options"]))
             for ref in ("INCLUDE", "EXCLUDE"):
                 group = [row for row in report.articles if row["reference_decision"] == ref]
                 for field in (*reports.PROBABILITY_FIELDS, "derived_confidence"):

@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import json
 import math
 import sqlite3
 import sys
@@ -10,7 +11,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import uuid4
 
-from . import client, datasets, evaluation_reports, experiment_db, experiments, screening, storage
+from . import client, datasets, evaluation_reports, experiment_db, experiments, reference_snapshots, research, screening, storage
 from .execution import ScreeningSession
 
 
@@ -226,23 +227,39 @@ def main(argv: list[str] | None = None) -> int:
     sample = commands.add_parser("sample-status", help="inspect a persisted sample and its composition")
     prompt = commands.add_parser("register-prompt", help="register original and adapted prompt snapshots")
     evaluate = commands.add_parser("evaluate", help="evaluate stored predictions against human screening labels")
+    reproduce = commands.add_parser("reproduce", help="evaluate against an experiment's original verified references")
+    reevaluate = commands.add_parser("reevaluate", help="evaluate existing predictions against another reference snapshot")
+    capture = commands.add_parser("capture-reference", help="archive a dataset snapshot or verify historical references")
     compare = commands.add_parser("compare", help="compare two evaluations on matching article IDs")
-    for command in (run, resume, status, export, sample, prompt, evaluate, compare):
+    for command in (run, resume, status, export, sample, prompt, evaluate, compare, capture, reproduce, reevaluate):
         command.add_argument("--database", type=Path, default=experiment_db.DEFAULT_DATABASE,
                              help="existing research SQLite file (default: %(default)s)")
 
-    evaluate.add_argument("--experiment", required=True, action="append", type=_nonblank, help="repeat to select multiple experiments")
+    for command in (evaluate, reproduce, reevaluate):
+        command.add_argument("--experiment", required=True, action="append", type=_nonblank,
+                             help="repeat to select multiple experiments")
+    reproduce.add_argument("--reference-snapshot", type=Path, help="verified historical snapshot")
+    reevaluate.add_argument("--reference-snapshot", type=Path, required=True)
+    capture_scope = capture.add_mutually_exclusive_group(required=True)
+    capture_scope.add_argument("--dataset", type=_nonblank)
+    capture_scope.add_argument("--experiment", type=_nonblank)
+    capture.add_argument("--basis", choices=("screening", "final"), default="screening")
+    capture.add_argument("--stage", type=_nonblank, default="unverified")
+    capture.add_argument("--dataset-version", type=_nonblank)
+    capture.add_argument("--artifact", type=Path, help="an archived article-level evaluation CSV")
+    capture.add_argument("--references-sha256", type=_nonblank, help="the independently archived reference fingerprint")
+    capture.add_argument("--output", type=Path, required=True)
     compare.add_argument("--experiments", required=True, nargs=2, type=_nonblank, metavar=("FIRST", "SECOND"))
     comparisons = compare.add_mutually_exclusive_group()
     comparisons.add_argument("--prompt-comparison", action="store_true",
                              help="verify that the registered screening instructions are the only request difference")
     comparisons.add_argument("--decision-formulation-comparison", action="store_true",
                              help="verify the exact TRUSTSE exclusion wording, including native outcome descriptions")
-    for command in (evaluate, compare):
+    for command in (evaluate, compare, reproduce, reevaluate):
         command.add_argument("--confidence-threshold", type=_threshold,
                              help="minimum derived confidence (default: native categorical for four-way Choice, zero otherwise)")
         command.add_argument("--allow-partial", action="store_true", help="report incomplete experiments as partial")
-        command.add_argument("--output", type=Path, help="new directory for evaluation CSVs")
+        command.add_argument("--output", type=Path, required=command is reevaluate, help="new directory for evaluation CSVs")
         command.add_argument("--include-text", action="store_true", help="include titles and abstracts in articles.csv")
 
     for command in (run, resume, status):
@@ -264,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
                      help="total attempts per article, including retries (default: %(default)s)")
     prompt.add_argument("--original", required=True, type=Path)
     prompt.add_argument("--protocol", required=True, type=Path, help="adapted UTF-8 prompt file")
+    prompt.add_argument("--configuration", type=Path, help="versioned protocol JSON with ordered native outcomes")
     export.add_argument("--name", action="append", required=True, type=_nonblank, help="repeat for multiple runs")
     export.add_argument("--output", required=True, type=Path, help="new CSV file")
 
@@ -272,14 +290,39 @@ def main(argv: list[str] | None = None) -> int:
         return _validate_dataset(args, validate)
     if args.command == "screen":
         return _screen(args, screen)
-    if args.command in ("evaluate", "compare"):
+    if args.command == "capture-reference":
+        if args.experiment is not None:
+            if args.artifact is None or args.references_sha256 is None:
+                capture.error("historical capture requires --artifact and --references-sha256")
+            if args.basis != "screening" or args.dataset_version is not None or args.stage != "unverified":
+                capture.error("historical capture preserves the archived screening column and its known provenance")
+        elif args.artifact is not None or args.references_sha256 is not None:
+            capture.error("--artifact and --references-sha256 are only for historical experiments")
+        try:
+            connection = experiment_db.open_database if args.experiment else research.connect
+            with connection(args.database, writable=False) as db:
+                db.execute("BEGIN")
+                snapshot = (evaluation_reports.capture_verified_reference(db, args.experiment, args.artifact,
+                                                                         args.references_sha256)
+                            if args.experiment else reference_snapshots.capture_dataset(
+                                db, args.dataset, args.basis, args.stage, args.database, args.dataset_version))
+            reference_snapshots.save(snapshot, args.output)
+            print(f"Saved reference snapshot {snapshot.sha256} to {args.output}.")
+        except (OSError, ValueError, sqlite3.Error, csv.Error) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    if args.command in ("evaluate", "compare", "reproduce", "reevaluate"):
         paired = args.command == "compare"
         try:
+            snapshot_path = getattr(args, "reference_snapshot", None)
             evaluation_reports.report(args.database, args.experiments if paired else args.experiment,
                                       args.confidence_threshold, paired=paired, allow_partial=args.allow_partial,
                                       include_text=args.include_text, output=args.output,
                                       prompt_comparison=paired and args.prompt_comparison,
-                                      decision_formulation=paired and args.decision_formulation_comparison)
+                                      decision_formulation=paired and args.decision_formulation_comparison,
+                                      reference_snapshot=reference_snapshots.load(snapshot_path) if snapshot_path else None,
+                                      reference_mode=args.command if args.command in ("reproduce", "reevaluate") else "auto")
         except (OSError, ValueError, InvalidOperation, sqlite3.Error, csv.Error) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
@@ -291,7 +334,8 @@ def _experiment_command(args: argparse.Namespace) -> int:
     try:
         with experiment_db.open_database(args.database) as db:
             if args.command == "register-prompt":
-                fingerprint = experiment_db.register_prompt(db, args.dataset, args.prompt, args.original, args.protocol)
+                fingerprint = experiment_db.register_prompt(db, args.dataset, args.prompt, args.original, args.protocol,
+                                                            configuration=args.configuration)
                 print(f"Registered {args.dataset}/{args.prompt}. Adapted SHA-256: {fingerprint}")
             elif args.command == "sample-status":
                 sample = experiment_db.sample_record(db, args.sample)
@@ -300,7 +344,15 @@ def _experiment_command(args: argparse.Namespace) -> int:
                 print(f"Screening labels: INCLUDE {counts['INCLUDE']}, EXCLUDE {counts['EXCLUDE']}")
                 if counts["unavailable"]:
                     print(f"Unavailable screening labels: {counts['unavailable']}")
-                print(sample["metadata_json"])
+                metadata = json.loads(sample["metadata_json"])
+                snapshot = metadata.pop("reference_snapshot", None)
+                if snapshot:
+                    metadata["reference_snapshot_sha256"] = snapshot["snapshot_sha256"]
+                attached = metadata.pop("new_experiment_references", {})
+                if attached:
+                    metadata["new_experiment_reference_sha256"] = {
+                        name: document["snapshot_sha256"] for name, document in attached.items()}
+                print(json.dumps(metadata))
             elif args.command == "export":
                 count = experiments.export_results(db, args.name, args.output, include_bibtex=args.include_bibtex)
                 print(f"Exported {count} rows to {args.output}.")

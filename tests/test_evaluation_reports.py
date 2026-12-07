@@ -235,6 +235,10 @@ def test_cli_export_comparison_has_valid_reference_pairs_without_network(databas
 
 def test_partial_evaluation_distinguishes_failed_pending_invalid_and_reference_errors(database, tmp_path, capsys):
     with store.open_database(database) as db:
+        # Historical compatibility mode still exposes missing labels in the current research tables.
+        metadata = json.loads(store.sample_record(db, "shared")["metadata_json"])
+        del metadata["reference_snapshot"]
+        db.execute("UPDATE jev_samples SET metadata_json=? WHERE sample_id='shared'", (json.dumps(metadata),))
         db.execute("DELETE FROM jev_attempts WHERE experiment_id = 'N' AND article_id = 'A1'")
         db.execute("UPDATE jev_attempts SET status = 'error', predicted_decision = NULL, error_message = 'HTTP 400' "
                    "WHERE experiment_id = 'N' AND article_id = 'A2'")
@@ -252,6 +256,12 @@ def test_partial_evaluation_distinguishes_failed_pending_invalid_and_reference_e
     assert row["evaluation_status"] == "partial" and row["N"] == "2"
     assert int(row["N_expected"]) == int(row["N"]) + int(row["N_unevaluated"]) == 6
     assert row["N_missing_reference"] == "2" and row["N_unevaluated"] == "4"
+    assert row["N_valid_predictions"] == "3" and row["N_retained_without_valid_prediction"] == "3"
+    assert row["N_automatic_exclusions"] == row["N_automatic_exclusions_without_reference"] == "1"
+    assert float(row["execution_coverage"]) == pytest.approx(.5)
+    assert float(row["corpus_work_saved"]) == pytest.approx(1 / 6)
+    assert float(row["corpus_workload"]) == pytest.approx(5 / 6)
+    assert row["work_saved"] == "0.0"
     printed = capsys.readouterr().out
     assert row["MCC"] == "" and "N/A" in printed
     assert "N_missing_reference can overlap" in printed
@@ -259,6 +269,7 @@ def test_partial_evaluation_distinguishes_failed_pending_invalid_and_reference_e
     assert "title" not in details[0]
     assert [row["evaluation_status"] for row in details[:4]] == ["pending", "failed", "invalid", "missing_reference"]
     assert all(not row["confusion_category"] and not row["screening_decision"] for row in details[:4])
+    assert [row["operational_decision"] for row in details[:4]] == ["RETAIN", "RETAIN", "RETAIN", "EXCLUDE"]
     assert details[1]["error_message"].startswith("HTTP 400")
     assert details[1]["reference_decision_raw"] == details[3]["reference_decision_raw"] == ""
     assert all(detail["references_sha256"] == row["references_sha256"] for detail in details)

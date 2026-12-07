@@ -2,7 +2,9 @@
 
 ## Source verification
 
-The supplied [original COT prompt](../data/trustse_COT.txt) is recorded in SQLite with SHA-256 `119455974213d1745373c6e3ce576c75d4587f81c523545d78167babd4ba1ec4`. The exact historical TRUSTSE SELECTION prompt is still needed. The historical GPT-4 export contains 530 TRUSTSE decisions under SELECTION and 530 under COT. Its fields are `Prompt`, `Dataset`, `Article`, and `Decision`. These TRUSTSE rows match the manuscript’s replication export exactly.
+The supplied [original COT prompt](../data/trustse_COT.txt) is recorded in SQLite with SHA-256 `119455974213d1745373c6e3ce576c75d4587f81c523545d78167babd4ba1ec4`. The researcher supplied the [original TRUSTSE SELECTION prompt](../data/trustse_SELECTION.txt) on December 7, 2026. The archive preserves the contents of the supplied code block as UTF-8 with LF line endings and a final newline. Its SHA-256 is `2d109e2595734fc2a2b224fdec2a60f5ed71a620e6653032aa9e31b9f8649cbb`.
+
+The historical GPT-4 export contains 530 TRUSTSE decisions under SELECTION and 530 under COT. The columns are `Prompt`, `Dataset`, `Article`, and `Decision`. The TRUSTSE rows match the manuscript's replication export. The researcher's supplied text establishes the prompt source for Increment 6B. The CSV provides no historical request bodies or prompt hashes to independently verify the bytes sent to GPT-4.
 
 The study manuscript's SELECTION excerpt illustrates the DSL-composition review. The TRUSTSE study metadata workbook lists definitions, questions, and eligibility criteria, but does not establish which wording or decision logic the historical model received. The available thesis-era database dumps contain rendered prompts for other reviews and have zero article-ID matches with the historical TRUSTSE export.
 
@@ -10,23 +12,23 @@ The public SRBench package has a TRUSTSE example configuration for the random ba
 
 ## Original prompt components
 
-| Component | Supplied original COT | Historical TRUSTSE SELECTION |
-| --- | --- | --- |
-| Persona | Expert conducting a review of trust in the worldwide software ecosystem | Awaiting exact text |
-| Task formulation | Decide inclusion or exclusion using title and abstract | Awaiting exact text |
-| Domain description | Defines ecosystems, actors, and trustworthiness using software security failures. Asks for exclusive topic focus. | Awaiting exact text |
-| Research questions | Asks how software and ecosystem trust are defined and what factors end-user organizations consider when selecting software products, versions, managers, organizations, and engineers | Awaiting exact text |
-| Inclusion criteria | Checks software engineering, publication since 1990, and whether the study helps answer the questions | Awaiting exact text |
-| Exclusion criteria | Checks language, completeness, length, and publication format. The supplied text has no explicit full-text access or peer-review criterion. | Awaiting exact text |
-| Study-type restrictions | Explicitly excludes informal literature and secondary or tertiary studies | Awaiting exact text |
-| Logical conditions | Procedural sequence for topic, questions, study type, and decision. No explicit ANY/ALL rule. | Awaiting exact text |
-| Leniency | Favors mistaken inclusion over mistaken exclusion | Awaiting exact text |
-| Uncertainty instructions | Leniency is the only explicit guidance for close calls. No missing-information rule or uncertainty label. | Awaiting exact text |
-| Confidence instructions | The supplied file contains no self-reported confidence instruction | Awaiting exact text |
-| Final decision question | Asks whether the article should be included in the SLR | Awaiting exact text |
-| Output format | The supplied file ends with the decision question and specifies no serialization | Awaiting exact text |
+| Component | Supplied original COT | Supplied original SELECTION | Equivalence |
+| --- | --- | --- | --- |
+| Persona | Expert conducting a review of trust in the worldwide software ecosystem | Same opening wording | Identical |
+| Task formulation | Decide inclusion or exclusion from the SLR using title and abstract | Decide retention for full-text screening or exclusion at title and abstract screening | SELECTION names the screening stage |
+| Domain description | Defines ecosystems, actors, and trustworthiness using software security failures and asks for exclusive topic focus | Same opening wording | Identical |
+| Research questions | Definitions of software and ecosystem trust and factors used to select products, versions, managers, organizations, and engineers | Same two questions as a numbered list | Same content |
+| Inclusion criteria | Checks software engineering, publication since 1990, and whether the article helps answer the questions | Checks the same questions and expresses the domain and year checks as exclusions | Same substantive criteria |
+| Exclusion criteria | Checks language, completeness, length, and publication format | Lists the same four checks as explicit exclusions | Same substantive criteria |
+| Study-type restrictions | Excludes informal literature and secondary or tertiary studies | Explicitly lists both exclusions | Same substantive criteria |
+| Logical conditions | Orders topic, questions, study type, and decision | Requires exclusion when any of eight listed conditions is true | SELECTION makes the ANY rule explicit |
+| Leniency | Favors mistaken inclusion over mistaken exclusion | Same wording | Identical |
+| Uncertainty instructions | Gives a leniency preference for close calls | Gives the same leniency preference | The supplied texts leave missing information and uncertainty categories unspecified |
+| Confidence instructions | No self-reported confidence instruction | No self-reported confidence instruction | Same |
+| Final decision question | Asks about inclusion in the SLR | Asks about retention for full-text screening | SELECTION names the decision stage, as does the E02 adaptation |
+| Output format | Ends with the decision question | Ends with the decision question | Neither supplied artifact specifies serialization |
 
-Protocol equivalence, the original logical conditions, and compatibility with separate MAYBE outcomes remain open until the source is available. The [TRUSTSE provenance audit](trustse-provenance-audit.md) documents the original COT’s secondary-study restriction and the unresolved stage represented by the stored reference labels.
+Both prompts use the same substantive screening criteria, including the exclusion of secondary and tertiary studies. The 6B comparison evaluates whole prompt configurations. SELECTION changes the presentation, makes the ANY rule explicit, and names the screening stage in its original wording. The explicit rule applies when evidence establishes an exclusion criterion. The E03-MAYBE definitions reserve both MAYBE outcomes for insufficient evidence and retain those articles for further assessment, so they can coexist with the original SELECTION rule. The [TRUSTSE provenance audit](trustse-provenance-audit.md) documents the secondary-study restriction and the unresolved stage represented by the stored reference labels.
 
 ## Verified comparators
 
@@ -44,6 +46,6 @@ The four primary comparator runs are complete on `typesafe/jev-1.14-20261014`. E
 
 ## Implementation sequence
 
-1. Identify and fingerprint the exact historical SELECTION source. Complete the component comparison and consult the researcher if its logical conditions conflict with the four-way outcome definitions.
+1. Archived and fingerprinted the researcher-supplied SELECTION source and completed the component comparison above.
 2. Adapt the input and final response instructions, preserve the criteria and decision logic, and register the two variants. Verify the diffs and fingerprint the four dry runs before execution.
 3. Use the existing sequential runner and strict prompt-comparison mode. Reuse the Increment 6A operating-point analysis for D1, D2, and pooled development evidence, including exact exclusion-set comparisons with prior COT configurations.

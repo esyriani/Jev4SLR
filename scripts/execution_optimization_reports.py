@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import median
 
 from jev_screening.storage import csv_bytes, new_artifacts
-from scripts.profile_execution import LEVELS, PHASES, intervals, timing_summary
+from scripts.profile_execution import LEVELS, intervals, timing_summary
 
 OFFLINE_KEY = ("shape", "articles", "concurrency", "repetition")
 EVIDENCE = ("input_sha256", "inference_sha256", "evaluation_sha256")

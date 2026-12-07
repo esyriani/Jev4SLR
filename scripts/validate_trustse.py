@@ -1,7 +1,6 @@
 """Freeze, dry-run, and report TRUSTSE Increment 5C without sending API requests."""
 
 import argparse
-import hashlib
 import json
 import sqlite3
 from dataclasses import asdict, replace
@@ -11,6 +10,8 @@ from pathlib import Path
 from jev_screening import evaluation_reports as reports, experiment_db as store, experiments, screening
 from jev_screening.datasets import REFERENCES_COLUMNS, load_protocol
 from jev_screening.research import REFERENCE_LABELS
+from jev_screening.reference_snapshots import fingerprint
+from jev_screening.study_provenance import digest, inference_signature, json_bytes, verify_request
 from jev_screening.storage import csv_bytes, new_artifacts
 
 D1 = "trustse-screening-30-seed42"
@@ -28,31 +29,6 @@ def choose_d1_cutoff(summaries):
     """Choose minimum workload, then the lowest cutoff, among zero-FN D1 reports."""
     feasible = [row for row in summaries if row["FN"] == 0 and row["retention_recall"] == 1]
     return min(feasible, key=lambda row: (row["workload"], row["confidence_threshold"]), default=None)
-
-
-def json_bytes(data) -> bytes:
-    return (json.dumps(data, indent=2, default=str) + "\n").encode("utf-8")
-
-
-def digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def inference_signature(request: bytes) -> str:
-    body = json.loads(request)
-    if set(body) != {"model", "state", "questions", "provider"} or set(body["state"]) != {"title", "abstract"}:
-        raise ValueError("An inference request has unexpected fields.")
-    state = body.pop("state")
-    if not all(isinstance(value, str) and value.strip() for value in state.values()):
-        raise ValueError("An inference request lacks a title or abstract.")
-    return digest(json.dumps(body, separators=(",", ":")).encode("ascii"))
-
-
-def verify_request(request: bytes, reference: sqlite3.Row, expected_signature: str) -> None:
-    state = json.loads(request)["state"]
-    if (state != {"title": reference["Title"], "abstract": reference["Abstract"]}
-            or inference_signature(request) != expected_signature):
-        raise ValueError(f"Unfrozen inference payload for {reference['article_id']!r}.")
 
 
 def frozen_threshold(points: dict, parent: str) -> Decimal | None:
@@ -79,7 +55,7 @@ def freeze(database: Path, output: Path) -> None:
             if fingerprint != prompt["adapted_sha256"]:
                 raise ValueError(f"Saved protocol file for {name} differs from the registered prompt.")
             history = reports.evaluate(db, name, include_requests=True)
-            reports._require_complete([history])
+            reports.require_complete([history])
             builds = {row["model_returned"] for row in history.articles}
             if len(builds) != 1 or None in builds:
                 raise ValueError(f"{name} does not have a verified common returned build.")
@@ -190,7 +166,7 @@ def dry_run(database: Path, output: Path) -> None:
                                   "request_sha256": {key: digest(value) for key, value in plan.requests.items()}}
             experiments.dry_run(db, plan)
     preflight = {"checked_utc": store.utc_now(), "sample_sha256": sample["sample_sha256"], "manifests_sha256": hashes,
-                 "reference_sha256": reports._fingerprint({key: row["ScreenedDecision"] for key, row in articles.items()}),
+                 "reference_sha256": fingerprint({key: row["ScreenedDecision"] for key, row in articles.items()}),
                  "checked_fields": ["title", "abstract"], "plans": plans}
     with new_artifacts({output / "preflight.json": json_bytes(preflight), output / "sample-D2.csv": csv,
                         output / "sample-D2-manifest.json": json_bytes(sample)}):

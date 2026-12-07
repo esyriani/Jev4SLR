@@ -128,6 +128,8 @@ foreach ($tau in '0.0', '0.2', '0.4', '0.6', '0.8', '0.9') {
 
 ## Evaluate stored predictions
 
+New samples freeze their references and article fingerprints at registration. Experiments created on a historical sample freeze a separate reference binding. Use `reproduce` for the original references and `reevaluate` for a separate analysis against a different snapshot. The legacy `evaluate` command flags current labels as unverified when original evidence is unavailable. [Reference workflow and compatibility](docs/experiments/6c-prep.md#reference-commands)
+
 Evaluation is offline and reads accepted predictions from SQLite. Omitting `--confidence-threshold` uses the native category for four-way Choice and a zero cutoff for binary settings.
 
 ~~~powershell
@@ -196,7 +198,7 @@ To reproduce the offline exports from completed runs, copy `configuration-manife
 
 ## COT versus SELECTION
 
-Increment 6B is temporarily suspended pending the exact TRUSTSE SELECTION prompt from the historical GPT-4 study. The [prompt strategy audit](docs/prompt-strategy-audit.md) records the source search and verified COT comparators.
+The original TRUSTSE SELECTION prompt supplied by the researcher is archived. The [prompt strategy audit](docs/prompt-strategy-audit.md) records its fingerprint, explicit ANY-exclusion rule, and verified COT comparators. Increment 6B adapts the prompt for E08 and E09 before validating the experiment plans.
 
 The supplied historical COT and SELECTION matrices and their computed metrics are archived separately from the Jev runs. The archive covers the historical 530-article population. [Historical reference and population audit](docs/trustse-provenance-audit.md#historical-aggregate-reference)
 

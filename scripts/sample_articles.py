@@ -11,9 +11,9 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from jev_screening import experiment_db
+from jev_screening import experiment_db, reference_snapshots as snapshots
 from jev_screening.datasets import REFERENCES_COLUMNS, read_csv_snapshot
-from jev_screening.research import DECISION_COLUMNS, REFERENCE_LABELS, read_reference_rows, reference_label
+from jev_screening.research import DECISION_COLUMNS, REFERENCE_LABELS, connect, find_dataset, reference_label
 from jev_screening.storage import csv_bytes, new_artifacts
 
 CATEGORIES = ("TP", "TN", "FP", "FN", "UK")
@@ -60,22 +60,26 @@ def read_population(source: Path, prompt: str, dataset: str) -> tuple[dict[str, 
 
 def read_reference_population(source: Path, dataset: str, basis: str, *,
                               require_complete_text: bool = False) -> tuple[dict[str, list[str]], dict]:
-    rows = read_reference_rows(source, dataset, basis, with_text=require_complete_text)
+    with connect(source) as db:
+        db.execute("BEGIN")
+        dataset_id = find_dataset(db, dataset)["DatasetID"]
+        rows = snapshots.dataset_articles(db, dataset_id)
+    dataset_sha256 = snapshots.dataset_fingerprint(dataset_id, rows, snapshots.eligibility(basis, require_complete_text))
     groups = {category: [] for category in REFERENCE_LABELS.values()}
     eligible = []
     missing = 0
     incomplete_text = 0
     for article_id, row in rows.items():
-        decision = row["label"]
+        decision = getattr(row, basis)
         if decision is None or (isinstance(decision, str) and not decision.strip()):
             missing += 1
             continue
         label = reference_label(article_id, decision, basis)
-        if require_complete_text and any(not (row[field] or "").strip() for field in ("Title", "Abstract")):
+        if require_complete_text and any(not (text or "").strip() for text in (row.title, row.abstract)):
             incomplete_text += 1
             continue
         groups[label].append(article_id)
-        eligible.append([article_id, decision, *([row["Title"], row["Abstract"]] if require_complete_text else [])])
+        eligible.append([article_id, decision, *([row.title, row.abstract] if require_complete_text else [])])
 
     # Hash the SQLite snapshot in chunks so the database size does not drive memory use.
     digest = hashlib.sha256()
@@ -84,7 +88,7 @@ def read_reference_population(source: Path, dataset: str, basis: str, *,
             digest.update(chunk)
     metadata = {
         "source_sha256": digest.hexdigest(), "stratify_by": basis, "decision_column": DECISION_COLUMNS[basis],
-        "unlabeled_articles": missing,
+        "unlabeled_articles": missing, "dataset_sha256": dataset_sha256,
         "source_population_sha256": hashlib.sha256(json.dumps(eligible, separators=(",", ":")).encode("ascii")).hexdigest(),
     }
     if require_complete_text:
@@ -103,6 +107,8 @@ def exclude_sample(source: Path, sample_id: str, dataset: str, provenance: dict,
             or metadata["stratify_by"] != provenance["stratify_by"]
             or bool(metadata.get("require_complete_text")) != bool(provenance.get("require_complete_text"))):
         raise ValueError("Excluded sample must use the same dataset, reference column, and complete-text filter.")
+    if "dataset_sha256" in metadata and metadata["dataset_sha256"] != provenance["dataset_sha256"]:
+        raise ValueError("Excluded sample was drawn from a different logical dataset snapshot.")
     ids = {row["article_id"] for row in members}
     if len(ids) != metadata["actual_size"] or not ids <= {key for group in groups.values() for key in group}:
         raise ValueError("Excluded sample does not have the expected eligible membership.")
@@ -186,6 +192,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--exclude-sample", help="exclude the article IDs of an existing matching SQLite sample")
     parser.add_argument("--require-complete-text", action="store_true",
                         help="limit ground-truth sampling to articles with both a title and an abstract")
+    parser.add_argument("--dataset-version", help="documented upstream version for a ground-truth sample")
+    parser.add_argument("--documented-screening-stage", help="screening-stage provenance for the stored reference labels")
     args = parser.parse_args(argv)
 
     if args.size <= 0:
@@ -195,7 +203,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--prompt must be a nonempty identifier for confusion sampling")
     if not confusion and args.prompt is not None:
         parser.error("--prompt is only supported for confusion sampling")
-    if confusion and (args.sample_id is not None or args.require_complete_text or args.exclude_sample is not None):
+    if confusion and (args.sample_id is not None or args.require_complete_text or args.exclude_sample is not None
+                      or args.dataset_version is not None or args.documented_screening_stage is not None):
         parser.error("--sample-id, --exclude-sample and --require-complete-text require screening or final sampling")
     if args.sample_id is not None and not args.sample_id.strip():
         parser.error("--sample-id must contain text")
@@ -238,6 +247,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             columns = REFERENCES_COLUMNS
             rows = sample
+            metadata["sample_membership_sha256"] = snapshots.fingerprint([key for key, _ in sample])
+            if args.dataset_version:
+                metadata["dataset_version"] = args.dataset_version
+            if args.documented_screening_stage:
+                metadata["documented_screening_stage"] = args.documented_screening_stage
         metadata_path = args.output.with_suffix(".json")
         if args.output == metadata_path:
             raise ValueError("The sample CSV and companion JSON must have different paths.")

@@ -19,6 +19,7 @@ DISTRIBUTION_TOLERANCE = Decimal("0.01")
 
 INCLUDE_DESCRIPTION = "Retain the article for full-text screening under the protocol."
 EXCLUDE_DESCRIPTION = "Exclude the article at title and abstract screening under the protocol."
+NOUL_CRITERIA = {"true": INCLUDE_DESCRIPTION, "false": EXCLUDE_DESCRIPTION}
 CHOICE_CRITERIA = {INCLUDE: INCLUDE_DESCRIPTION, EXCLUDE: EXCLUDE_DESCRIPTION}
 FOUR_CHOICE_CRITERIA = {
     **CHOICE_CRITERIA,
@@ -52,7 +53,7 @@ def build_request(*, title: str, abstract: str, instructions: str, primitive: st
     if primitive not in PRIMITIVES:
         raise ValueError("Expected noul or choice.")
     if primitive == "noul":
-        criteria = {"true": INCLUDE_DESCRIPTION, "false": EXCLUDE_DESCRIPTION}
+        criteria = dict(NOUL_CRITERIA)
     else:
         criteria = dict(choice_criteria(choice_options))
 

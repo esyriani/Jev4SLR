@@ -361,7 +361,12 @@ def test_bibtex_variant_preserves_prompt_and_article_text_and_requires_explicit_
         members = [row["article_id"] for row in experiment_db.sample_references(db, "shared")]
         db.executemany("UPDATE Articles SET Bibtex=? WHERE Key=?",
                        zip((f'"{entry}"', '"nan"', None, entry), members))
-    options = ("--dataset", "TRUSTSE", "--sample", "shared", "--prompt", "COT", "--primitive", "choice", "--mock")
+        refs = [(row["article_id"], experiment_db.REFERENCE_LABELS[row["ScreenedDecision"]])
+                for row in experiment_db.sample_references(db, "shared")]
+        with experiment_db.transaction(db):
+            experiment_db.register_sample(db, "shared-with-bibtex", refs,
+                                          {"dataset": "TRUSTSE", "stratify_by": "screening", "actual_size": len(refs)})
+    options = ("--dataset", "TRUSTSE", "--sample", "shared-with-bibtex", "--prompt", "COT", "--primitive", "choice", "--mock")
     assert command(database, "run", "--name", "baseline", *options, "--dry-run") == 0
     assert command(database, "run", "--name", "bibtex", *options, "--include-bibtex", "--dry-run") == 0
     assert command(database, "resume", "--name", "bibtex") == 1
