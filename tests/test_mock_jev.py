@@ -124,5 +124,6 @@ def test_screen_mock_defaults_to_four_choice_options_and_records_its_backend(tmp
         prediction, = csv.DictReader(file)
     assert prediction["status"] == "ok" and prediction["backend"] == "mock"
     assert prediction["native_choice"] == answer["choice"]
+    assert prediction["decision"] == ""
     assert float(prediction["probability_maybe_include"]) == answer["probabilities"]["MAYBE_INCLUDE"]
     assert float(prediction["probability_maybe_exclude"]) == answer["probabilities"]["MAYBE_EXCLUDE"]

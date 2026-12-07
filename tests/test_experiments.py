@@ -336,6 +336,7 @@ def test_mock_experiment_freezes_backend_and_exports_native_probabilities(databa
     _, rows = read_csv(output)
     assert len(rows) == 4
     assert all(row["backend"] == "mock" and row["cost_usd"] == "0" and row["native_choice"] for row in rows)
+    assert all(row["choice_options"] == "4" and not row["predicted_decision"] for row in rows)
 
 
 def test_intentional_repeat_creates_independent_evidence(database):
@@ -353,3 +354,36 @@ def test_intentional_repeat_creates_independent_evidence(database):
         assert first["experiment_id"] == "original" and second["experiment_id"] == "replicate"
         assert first["request_json"] == second["request_json"]
         assert first["response_json"] == second["response_json"]
+
+
+def test_bibtex_variant_preserves_prompt_and_article_text_and_requires_explicit_resume(database, tmp_path):
+    entry = '@article{paper, title = "Sample paper", year = "2026"}'
+    with experiment_db.open_database(database) as db:
+        db.execute("ALTER TABLE Articles ADD COLUMN Bibtex TEXT")
+        members = [row["article_id"] for row in experiment_db.sample_references(db, "shared")]
+        db.executemany("UPDATE Articles SET Bibtex=? WHERE Key=?",
+                       zip((f'"{entry}"', '"nan"', None, entry), members))
+    options = ("--dataset", "TRUSTSE", "--sample", "shared", "--prompt", "COT", "--primitive", "choice", "--mock")
+    assert command(database, "run", "--name", "baseline", *options, "--dry-run") == 0
+    assert command(database, "run", "--name", "bibtex", *options, "--include-bibtex", "--dry-run") == 0
+    assert command(database, "resume", "--name", "bibtex") == 1
+    assert not records(database, "SELECT * FROM jev_attempts")
+    assert command(database, "resume", "--name", "bibtex", "--include-bibtex") == 0
+    assert command(database, "resume", "--name", "bibtex", "--include-bibtex") == 0
+    with experiment_db.open_database(database) as db:
+        baseline = experiments.prepare(db, experiments.load_config(db, "baseline"))
+        attempts = experiments.selected_attempts(db, "bibtex")
+    assert attempts.keys() == baseline.requests.keys()
+    for article, attempt in attempts.items():
+        request = json.loads(attempt["request_json"])
+        assert attempt["provider"] == "MockJev" and attempt["attempt_count"] == 1
+        assert request["state"].pop("bibtex", None) == (entry if article in (members[0], members[3]) else None)
+        assert request == json.loads(baseline.requests[article])
+    output = tmp_path / "bibtex.csv"
+    assert command(database, "export", "--name", "bibtex", "--include-bibtex", "--output", str(output)) == 0
+    assert len(read_csv(output)[1]) == 4
+
+
+def test_bibtex_state_rejects_a_non_bibliographic_value():
+    with pytest.raises(ValueError, match="Expected a BibTeX entry"):
+        experiments.article_bibtex("Unsupported database value")

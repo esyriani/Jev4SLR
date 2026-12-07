@@ -3,6 +3,7 @@
 import hashlib
 import json
 import math
+import re
 import sqlite3
 from collections import Counter
 from collections.abc import Iterable
@@ -12,19 +13,20 @@ from decimal import Decimal
 from pathlib import Path
 from time import perf_counter, sleep
 
-from . import client, experiment_db as store, screening
+from . import client, exclusion_formulation, experiment_db as store, screening
 from .execution import Outcome, ScreeningSession
 from .research import reference_label
 from .storage import csv_bytes, new_artifacts
 
 DEFAULT_MAX_ATTEMPTS = 3
+BIBTEX_ENTRY = re.compile(r"^@[A-Za-z]+\s*[{(]")
 EXPORT_FIELDS = (
     "experiment_id", "dataset", "sample_id", "article_id", "prompt", "model", "primitive",
     "probability_include", "probability_exclude", "native_choice", "native_confidence", "threshold",
     "predicted_decision", "reference_decision", "latency_ms", "input_tokens", "output_tokens", "cost_usd",
     "status", "error_message", "model_returned", "native_noul", "timestamp_utc", "selected_attempt",
     "attempt_count", "backend",
-    "probability_maybe_include", "probability_maybe_exclude",
+    "probability_maybe_include", "probability_maybe_exclude", "choice_options",
 )
 ATTEMPT_FIELDS = (
     "status", "retryable", "error_message", "http_status", "model_returned", "response_id", "provider",
@@ -72,7 +74,19 @@ def require_same_backend(backends: Iterable[str]) -> None:
         raise ValueError("MockJev and OpenRouter experiments require separate exports and evaluation reports.")
 
 
-def prepare(db: sqlite3.Connection, config: Config) -> Plan:
+def article_bibtex(value: str | None) -> str | None:
+    """Unwrap the source export's quoting and skip missing-value placeholders."""
+    text = (value or "").strip()
+    if text.startswith('"') and text.endswith('"'):
+        text = text[1:-1].strip()
+    if text.casefold() in ("", "nan", "null", "none"):
+        return None
+    if not BIBTEX_ENTRY.match(text):
+        raise ValueError("Expected a BibTeX entry or a missing-value placeholder.")
+    return text
+
+
+def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = False) -> Plan:
     if not all(value.strip() for value in (config.name, config.dataset, config.sample, config.prompt)):
         raise ValueError("Experiment, dataset, sample, and prompt identifiers must contain text.")
     if not client.VERSIONED_MODEL.fullmatch(config.model) or config.primitive not in screening.PRIMITIVES:
@@ -92,7 +106,9 @@ def prepare(db: sqlite3.Connection, config: Config) -> Plan:
             raise ValueError(f"Sample {config.sample!r} belongs to {sample['dataset']!r}, not {config.dataset!r}.")
         config = replace(config, dataset=sample["dataset"], timeout=float(config.timeout))
         prompt = store.read_prompt(db, sample["dataset_id"], config.prompt)
-        members = db.execute("""SELECT m.article_id, m.ordinal, a.DatasetID, a.Title, a.Abstract
+        formulation = exclusion_formulation.native_criteria(config.prompt, config.primitive, config.choice_options)
+        bibtex_field = ", a.Bibtex" if include_bibtex else ""
+        members = db.execute(f"""SELECT m.article_id, m.ordinal, a.DatasetID, a.Title, a.Abstract{bibtex_field}
             FROM jev_sample_articles m LEFT JOIN Articles a ON a.Key = m.article_id
             WHERE m.sample_id = ? ORDER BY m.ordinal""", (config.sample,)).fetchall()
         if not members or len(members) != json.loads(sample["metadata_json"])["actual_size"]:
@@ -107,12 +123,20 @@ def prepare(db: sqlite3.Connection, config: Config) -> Plan:
             payload = screening.build_request(title=title, abstract=abstract, instructions=prompt["instructions"],
                                               primitive=config.primitive, model=config.model,
                                               choice_options=config.choice_options)
+            if formulation is not None:
+                payload["questions"][screening.QUESTION_ID]["criteria"] = formulation
+            if include_bibtex:
+                bibtex = article_bibtex(row["Bibtex"])
+                if bibtex is not None:
+                    payload["state"]["bibtex"] = bibtex
             requests[row["article_id"]] = screening.encode_request(payload)
         provenance = {
             "config": asdict(config), "prompt_sha256": prompt["adapted_sha256"],
             "requests": [(row["ordinal"], row["article_id"],
                           hashlib.sha256(requests[row["article_id"]]).hexdigest()) for row in members],
         }
+        if include_bibtex:
+            provenance["include_bibtex"] = True
         fingerprint = hashlib.sha256(json.dumps(provenance, default=str, sort_keys=True).encode()).hexdigest()
         saved = db.execute("SELECT input_sha256, prompt_key FROM jev_experiments WHERE experiment_id = ?",
                            (config.name,)).fetchone()
@@ -215,10 +239,10 @@ def _can_attempt(previous: sqlite3.Row | None, limit: int) -> bool:
                                  (previous["status"] == "error" and bool(previous["retryable"]))))
 
 
-def execute(db: sqlite3.Connection, database: Path, config: Config) -> int:
+def execute(db: sqlite3.Connection, database: Path, config: Config, *, include_bibtex: bool = False) -> int:
     started = perf_counter()
     with execution_lock(database):
-        plan = prepare(db, config)
+        plan = prepare(db, config, include_bibtex=include_bibtex)
         config = plan.config
         db.execute("""UPDATE jev_attempts SET status = 'error', retryable = 1,
                       error_message = 'Interrupted before a response was persisted.'
@@ -255,7 +279,7 @@ def execute(db: sqlite3.Connection, database: Path, config: Config) -> int:
     return 1 if failed or remaining else 0
 
 
-def export_results(db: sqlite3.Connection, names: list[str], output: Path) -> int:
+def export_results(db: sqlite3.Connection, names: list[str], output: Path, *, include_bibtex: bool = False) -> int:
     if len(set(names)) != len(names):
         raise ValueError("Choose each experiment once for export.")
     configs = [load_config(db, name) for name in names]
@@ -263,7 +287,7 @@ def export_results(db: sqlite3.Connection, names: list[str], output: Path) -> in
     rows = []
     for config in configs:
         # Validate the current inputs against the experiment before joining local human labels.
-        prepare(db, config)
+        prepare(db, config, include_bibtex=include_bibtex)
         selected = selected_attempts(db, config.name)
         for article in store.sample_references(db, config.sample):
             article_id = article["article_id"]
@@ -272,7 +296,10 @@ def export_results(db: sqlite3.Connection, names: list[str], output: Path) -> in
             row = dict(attempt) if attempt is not None else {"status": "pending", "attempt_count": 0}
             row.update(experiment_id=config.name, dataset=config.dataset, sample_id=config.sample, article_id=article_id,
                        prompt=config.prompt, model=config.model, primitive=config.primitive, threshold=config.threshold,
-                       reference_decision=reference, selected_attempt=row.get("attempt"), backend=config.backend)
+                       reference_decision=reference, selected_attempt=row.get("attempt"), backend=config.backend,
+                       choice_options=config.choice_options if config.primitive == "choice" else None)
+            if config.choice_options == 4:
+                row["predicted_decision"] = None
             rows.append(row)
     with new_artifacts({output: csv_bytes(EXPORT_FIELDS, ([row.get(field) for field in EXPORT_FIELDS] for row in rows))}):
         pass

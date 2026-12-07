@@ -2,6 +2,7 @@ import csv
 import hashlib
 import json
 from collections import Counter
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -283,6 +284,80 @@ def test_four_way_invalid_native_choice_is_counted_as_unevaluated(database):
     row = report.articles[0]
     assert row["native_choice"] == "EXCLUDE" and row["execution_status"] == "ok"
     assert "highest probability" in row["error_message"] and "confusion_category" not in row
+
+
+@pytest.fixture
+def prompt_runs(database, tmp_path):
+    adapted = tmp_path / "adapted.txt"
+    adapted.write_text("Apply the revised screening instructions.\n", encoding="utf-8")
+    with store.open_database(database) as db:
+        store.register_prompt(db, "TRUSTSE", "REL", tmp_path / "protocol.txt", adapted)
+    for name, prompt in (("parent", "COT"), ("treatment", "REL")):
+        assert _command(database, "run", "--name", name, "--dataset", "TRUSTSE", "--sample", "shared",
+                        "--prompt", prompt, "--primitive", "choice", "--choice-options", "2", "--mock") == 0
+    return database
+
+
+def test_prompt_comparison_is_opt_in_and_exports_validated_diff(prompt_runs, tmp_path, capsys):
+    original = prompt_runs.read_bytes()
+    args = ("--experiments", "parent", "treatment")
+    assert _command(prompt_runs, "compare", *args) == 1
+    assert "matching prompt" in capsys.readouterr().err
+    output = tmp_path / "prompt-effect"
+    assert _command(prompt_runs, "compare", *args, "--prompt-comparison", "--output", str(output)) == 0
+    assert prompt_runs.read_bytes() == original
+    diff = (output / "prompt-diff.txt").read_text(encoding="utf-8")
+    assert "--- COT" in diff and "+++ REL" in diff
+    assert "-Apply the screening protocol." in diff and "+Apply the revised screening instructions." in diff
+    for filename, count in (("paired.csv", 6), ("transitions.csv", 18)):
+        rows = _csv(output / filename)
+        assert len(rows) == count
+        assert all(row["comparison_mode"] == "prompt" and row["first_prompt"] == "COT" and row["second_prompt"] == "REL"
+                   and row["first_prompt_sha256"] != row["second_prompt_sha256"] for row in rows)
+
+
+@pytest.mark.parametrize("mutation", ["article", "criteria", "provider", "instructions"])
+def test_controlled_prompt_comparison_rejects_unintended_request_changes(prompt_runs, mutation):
+    with store.open_database(prompt_runs) as db:
+        body = json.loads(db.execute("SELECT request_json FROM jev_attempts WHERE experiment_id='treatment' "
+                                     "AND article_id='A1'").fetchone()[0])
+        question = body["questions"]["screening"]
+        if mutation == "article":
+            body["state"]["abstract"] = "Different abstract"
+        elif mutation == "criteria":
+            question["criteria"]["INCLUDE"] = "Different native outcome"
+        elif mutation == "provider":
+            body["provider"]["allow_fallbacks"] = True
+        else:
+            question["instructions"] = "Unregistered instructions"
+        db.execute("UPDATE jev_attempts SET request_json=? WHERE experiment_id='treatment' AND article_id='A1'",
+                   (json.dumps(body).encode(),))
+        parent, treatment = [reports.evaluate(db, name, include_requests=True) for name in ("parent", "treatment")]
+    match = "registered prompt" if mutation == "instructions" else "difference beyond instructions"
+    with pytest.raises(ValueError, match=match):
+        reports.compare(parent, treatment, prompt_comparison=True)
+
+
+@pytest.mark.parametrize("changes,error", [
+    ({"primitive": "noul"}, "same primitive"),
+    ({"choice_options": 4}, "Choice options"),
+    ({"max_attempts": 1}, "matching saved experiment settings"),
+])
+def test_prompt_comparison_requires_matching_experiment_settings(prompt_runs, changes, error):
+    with store.open_database(prompt_runs, writable=False) as db:
+        parent, treatment = [reports.evaluate(db, name, include_requests=True) for name in ("parent", "treatment")]
+    treatment = replace(treatment, evidence=replace(treatment.evidence, config=replace(treatment.evidence.config, **changes)))
+    with pytest.raises(ValueError, match=error):
+        reports.compare(parent, treatment, prompt_comparison=True)
+
+
+@pytest.mark.parametrize("build", [None, "typesafe/jev-1.14-20261014"])
+def test_controlled_prompt_comparison_requires_verified_common_build(prompt_runs, build):
+    with store.open_database(prompt_runs) as db:
+        db.execute("UPDATE jev_attempts SET model_returned=? WHERE experiment_id='treatment' AND article_id='A1'", (build,))
+        parent, treatment = [reports.evaluate(db, name, include_requests=True) for name in ("parent", "treatment")]
+    with pytest.raises(ValueError, match="common returned model build"):
+        reports.compare(parent, treatment, prompt_comparison=True)
 
 
 def test_paired_counts_cover_disagreement_correctness_and_unknowns():

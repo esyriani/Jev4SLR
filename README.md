@@ -82,7 +82,9 @@ For authorized live smoke tests, set the key with $env:OPENROUTER_API_KEY = Read
 
 The runner processes one request at a time and commits each completed attempt. Resume keeps accepted successes and retries transient failures within the saved budget. Give an intentional repeat a new experiment name. Authentication, permission, and payment errors stop the run. An interrupted in-flight request can have been billed before its response was saved.
 
-The prediction export includes the backend, selected attempt, attempt count, status, and local human screening label. Export MockJev and OpenRouter experiments separately. Raw request and response evidence stays in SQLite for experiments and in JSON for single-article runs. Keep data, credentials, and results out of Git.
+The prediction export includes the backend, selected attempt, attempt count, status, and local human screening label. For four-way Choice the execution CSV leaves the binary decision field blank and records the native choice and all four probabilities. Obtain screening decisions from the evaluator. Export MockJev and OpenRouter experiments separately. Raw request and response evidence stays in SQLite for experiments and in JSON for single-article runs. Keep data, credentials, and results out of Git.
+
+For a BibTeX comparison, use a distinct experiment name and add `--include-bibtex` to `run`, `resume`, and `export`. The runner adds available entries as a separate state field and skips missing placeholders. The request fingerprint binds this setting and the exact payload. Inspect the source entries for screening annotations before a live run.
 
 ### Reproduce the E03 plan
 
@@ -91,6 +93,28 @@ Validate E03 against the existing sample and COT prompt. Compare the saved promp
 ~~~powershell
 & $python -m jev_screening run --name E03 --dataset TRUSTSE --prompt COT --sample $sample --model typesafe/jev-1.14 --primitive choice --choice-options 4 --dry-run
 & $python -m jev_screening resume --name E03
+~~~
+
+### Reproduce the E04 and E05 plans
+
+Generate the two variants from the registered E02 and E03-MAYBE prompts. Use a fresh output location to inspect another copy of the exact prompts and diffs when the files already exist.
+
+~~~powershell
+& $python scripts/prepare_trustse_relevance_prompts.py
+& $python -m jev_screening register-prompt --dataset TRUSTSE --prompt COT-REL --original data/trustse_COT_jev.txt --protocol data/trustse_COT_jev_rel.txt
+& $python -m jev_screening register-prompt --dataset TRUSTSE --prompt COT-4WAY-REL --original data/trustse_COT_jev_four_way.txt --protocol data/trustse_COT_jev_four_way_rel.txt
+& $python -m jev_screening run --name E04 --dataset TRUSTSE --sample $sample --prompt COT-REL --model typesafe/jev-1.14 --primitive choice --choice-options 2 --dry-run
+& $python -m jev_screening run --name E05 --dataset TRUSTSE --sample $sample --prompt COT-4WAY-REL --model typesafe/jev-1.14 --primitive choice --choice-options 4 --dry-run
+~~~
+
+After authorization, use `resume --name E04` and `resume --name E05` for the live runs. Compare each variant with its own parent. Use a new directory for every report.
+
+~~~powershell
+& $python -m jev_screening compare --prompt-comparison --experiments E03-MAYBE E05 --output results/evaluation/e05-native --include-text
+foreach ($tau in '0.0', '0.2', '0.4', '0.6', '0.8', '0.9') {
+    & $python -m jev_screening compare --prompt-comparison --experiments E02 E04 --confidence-threshold $tau --output "results/evaluation/e04-tau-$tau"
+    & $python -m jev_screening compare --prompt-comparison --experiments E03-MAYBE E05 --confidence-threshold $tau --output "results/evaluation/e05-tau-$tau"
+}
 ~~~
 
 ## Evaluate stored predictions
@@ -110,11 +134,60 @@ foreach ($tau in '0.0', '0.2', '0.4', '0.6', '0.8', '0.9') {
 
 For Noul and binary Choice, evaluation uses `P(INCLUDE) >= 0.5` and confidence `abs(2 * P(INCLUDE) - 1)`. Four-way Choice uses the native category and confidence `(p_max - 0.25) / 0.75`. Both MAYBE categories yield UK for further assessment. When a cutoff is supplied, a definite decision below it also becomes UK. Each UK row records the reason. Threshold zero reproduces native categorical screening.
 
-Reports require complete predictions and human labels by default. Use `--allow-partial` for diagnostics. Paired comparisons check article IDs, backend, prompt, model, and reference snapshot. The common outcomes are INCLUDE, EXCLUDE, and UK. Binary agreement is undefined when a four-way report is paired.
+Reports require complete predictions and human labels by default. Use `--allow-partial` for diagnostics. Standard paired comparisons check article IDs, backend, prompt, model, and reference snapshot. Explicit `--prompt-comparison` requires complete evidence, the same returned model build, and exactly matching saved requests apart from their registered instructions. The report exports `prompt-diff.txt`. The common outcomes are INCLUDE, EXCLUDE, and UK. Binary agreement is undefined when a four-way report is paired.
 
 An output directory contains `summary.csv`, `articles.csv`, `native-categories.csv`, and `confidence.csv`. Pairwise reports add `paired.csv`, `transitions.csv` stratified by human reference, and `baseline-errors.csv` for false positives and negatives from the first experiment. Use `--include-text` to include titles and abstracts in article-level and baseline error exports. Undefined metrics are blank in CSV.
 
 Recall measures classification among articles with a definite decision. Retention recall also counts human INCLUDE articles marked UK as retained. The 50% human INCLUDE prevalence is a property of the diagnostic sample. Treat the cutoff sweep as exploratory. See the [metric definitions and limitations](docs/design-decisions.md#offline-effectiveness-evaluation).
+
+## Reproduce the D2 validation
+
+D1 is the development draw with seed 42. D2 is the disjoint draw with seed 43. Freeze the four parent configurations and select the operating points from D1 before the validation requests. The sampler reuses the complete-text filter and the same reference column while withholding D1 IDs.
+
+~~~powershell
+$validation = 'results/evaluation/trustse-cot-openrouter-5c'
+& $python -m scripts.validate_trustse freeze --output $validation
+& $python scripts/sample_articles.py --input data/results.sqlite --dataset TRUSTSE --stratify-by screening --size 30 --seed 43 --require-complete-text --exclude-sample trustse-screening-30-seed42 --sample-id trustse-screening-30-seed43 --output data/samples/trustse-screening-30-seed43.csv
+& $python -m scripts.validate_trustse plan --output $validation
+~~~
+
+With authorization and the OpenRouter key set in the environment, resume the four saved D2 plans sequentially. The report step is offline and uses the same saved cutoffs. Pass a fresh directory containing the frozen manifests and preflight to reproduce report files without overwriting prior exports. Copy `execution.jsonl` there to include the recorded wall times.
+
+~~~powershell
+foreach ($name in 'E02-D2', 'E04-D2', 'E03-MAYBE-D2', 'E05-D2') {
+    & $python -m jev_screening resume --name $name
+    if ($LASTEXITCODE -ne 0) { break }
+}
+& $python -m scripts.validate_trustse report --output $validation
+~~~
+
+The report includes separate D1 and D2 results, frozen-point comparisons, paired D2 transitions and diagnostics, qualitative review rows, and a secondary pooled analysis when builds match. Negative exclusion rate divides TN by all human EXCLUDE references, including UK. Workload reduction is one minus workload. D2 provides preliminary validation only while its outcomes are held out from prompt, policy, and threshold development.
+
+## Reproduce the exclusion-oriented TRUSTSE experiments
+
+Increment 6A tests one prompt intervention aligned with the manuscript's prefiltering methodology. E06 and E07 ask whether the title and abstract justify exclusion before human screening. Each keeps its parent's primitive, category identifiers and order, eligibility criteria, and intermediate assessment steps. One article and one final Choice question are sent per request. Both MAYBE outcomes enter UK.
+
+The offline plan verifies the saved D1 and D2 samples and complete parent runs, then fingerprints the registered variants and all 120 dry-run requests. For a new authorized run, use a fresh output path and resume the four registered plans sequentially with `OPENROUTER_API_KEY` in the environment. `resume` skips accepted successes. The reports and plots are offline.
+
+~~~powershell
+$prefilter = 'results/evaluation/trustse-cot-openrouter-6a'
+& $python -m scripts.prefilter_trustse plan --output $prefilter
+foreach ($name in 'E06', 'E06-D2', 'E07', 'E07-D2') {
+    & $python -m jev_screening resume --name $name
+    if ($LASTEXITCODE -ne 0) { break }
+}
+& $python -m scripts.prefilter_trustse report --output $prefilter
+& $python -m pip install matplotlib  # Optional for the two PNG figures
+& $python -m scripts.prefilter_trustse plot --output $prefilter
+~~~
+
+To reproduce the offline exports from completed runs, copy `configuration-manifest.json` into a fresh directory and use it for `--output` with `report` and `plot`. Copy `execution.jsonl` as well to include recorded wall times. For a single matched comparison, use `compare --experiments E02 E06 --decision-formulation-comparison` with a fresh output directory.
+
+`summary-D1-D2.csv` and `pooled-D1-D2.csv` include the native policy and six prespecified cutoffs. `work-saved-evidence-loss.csv` enumerates exact observed cutoffs, and `matched-evidence-loss-operating-points.csv` compares retrospective outcomes under FN limits. All 60 evaluated articles contribute development evidence for 6A. [Definitions and limitations](docs/design-decisions.md#exclusion-oriented-single-turn-prefiltering).
+
+## COT versus SELECTION
+
+Increment 6B requires the exact TRUSTSE SELECTION prompt from the historical GPT-4 study. The [prompt strategy audit](docs/prompt-strategy-audit.md) records the source search, the verified COT comparators, and the experiment preparation sequence. The historical outcome CSV gives the strategy identifier and outcomes only.
 
 ## Verify
 

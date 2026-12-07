@@ -62,6 +62,7 @@ def read_reference_population(source: Path, dataset: str, basis: str, *,
                               require_complete_text: bool = False) -> tuple[dict[str, list[str]], dict]:
     rows = read_reference_rows(source, dataset, basis, with_text=require_complete_text)
     groups = {category: [] for category in REFERENCE_LABELS.values()}
+    eligible = []
     missing = 0
     incomplete_text = 0
     for article_id, row in rows.items():
@@ -74,6 +75,7 @@ def read_reference_population(source: Path, dataset: str, basis: str, *,
             incomplete_text += 1
             continue
         groups[label].append(article_id)
+        eligible.append([article_id, decision, *([row["Title"], row["Abstract"]] if require_complete_text else [])])
 
     # Hash the SQLite snapshot in chunks so the database size does not drive memory use.
     digest = hashlib.sha256()
@@ -83,10 +85,30 @@ def read_reference_population(source: Path, dataset: str, basis: str, *,
     metadata = {
         "source_sha256": digest.hexdigest(), "stratify_by": basis, "decision_column": DECISION_COLUMNS[basis],
         "unlabeled_articles": missing,
+        "source_population_sha256": hashlib.sha256(json.dumps(eligible, separators=(",", ":")).encode("ascii")).hexdigest(),
     }
     if require_complete_text:
         metadata.update(require_complete_text=True, incomplete_text_articles=incomplete_text)
     return groups, metadata
+
+
+def exclude_sample(source: Path, sample_id: str, dataset: str, provenance: dict,
+                   groups: dict[str, list[str]]) -> dict:
+    with experiment_db.open_database(source, writable=False) as db:
+        db.execute("BEGIN")
+        previous = experiment_db.sample_record(db, sample_id)
+        metadata = json.loads(previous["metadata_json"])
+        members = experiment_db.sample_references(db, sample_id)
+    if (previous["dataset"].casefold() != dataset.casefold()
+            or metadata["stratify_by"] != provenance["stratify_by"]
+            or bool(metadata.get("require_complete_text")) != bool(provenance.get("require_complete_text"))):
+        raise ValueError("Excluded sample must use the same dataset, reference column, and complete-text filter.")
+    ids = {row["article_id"] for row in members}
+    if len(ids) != metadata["actual_size"] or not ids <= {key for group in groups.values() for key in group}:
+        raise ValueError("Excluded sample does not have the expected eligible membership.")
+    provenance.update(excluded_sample_id=sample_id, excluded_article_ids=sorted(ids),
+                      eligible_counts_before_exclusion={category: len(group) for category, group in groups.items()})
+    return {category: [key for key in group if key not in ids] for category, group in groups.items()}
 
 
 def allocate_sample(available: dict[str, int], size: int, rng: random.Random) -> dict[str, int]:
@@ -161,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=42, help="random seed (default: %(default)s)")
     parser.add_argument("--output", required=True, type=Path, help="new sample CSV path")
     parser.add_argument("--sample-id", help="persist a ground-truth sample under this ID in SQLite")
+    parser.add_argument("--exclude-sample", help="exclude the article IDs of an existing matching SQLite sample")
     parser.add_argument("--require-complete-text", action="store_true",
                         help="limit ground-truth sampling to articles with both a title and an abstract")
     args = parser.parse_args(argv)
@@ -172,8 +195,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--prompt must be a nonempty identifier for confusion sampling")
     if not confusion and args.prompt is not None:
         parser.error("--prompt is only supported for confusion sampling")
-    if confusion and (args.sample_id is not None or args.require_complete_text):
-        parser.error("--sample-id and --require-complete-text require screening or final sampling")
+    if confusion and (args.sample_id is not None or args.require_complete_text or args.exclude_sample is not None):
+        parser.error("--sample-id, --exclude-sample and --require-complete-text require screening or final sampling")
     if args.sample_id is not None and not args.sample_id.strip():
         parser.error("--sample-id must contain text")
     if not args.dataset.strip():
@@ -186,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             groups, provenance = read_reference_population(args.input, args.dataset, args.stratify_by,
                                                            require_complete_text=args.require_complete_text)
+            if args.exclude_sample is not None:
+                groups = exclude_sample(args.input, args.exclude_sample, args.dataset, provenance, groups)
     except (OSError, ValueError, csv.Error, sqlite3.Error) as exc:
         print(f"Error reading input {args.input}: {exc}", file=sys.stderr)
         return 1
@@ -218,8 +243,12 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("The sample CSV and companion JSON must have different paths.")
         if args.sample_id is not None:
             metadata["sample_id"] = args.sample_id
+        contents = csv_bytes(columns, rows)
+        if args.exclude_sample is not None:
+            metadata.update(membership=[dict(article_id=key, reference_decision=label) for key, label in sample],
+                            sample_sha256=hashlib.sha256(contents).hexdigest())
         json_bytes = (json.dumps(metadata, indent=2, ensure_ascii=False) + "\n").replace("\n", os.linesep).encode("utf-8")
-        with new_artifacts({args.output: csv_bytes(columns, rows), metadata_path: json_bytes}):
+        with new_artifacts({args.output: contents, metadata_path: json_bytes}):
             if args.sample_id is not None:
                 with experiment_db.open_database(args.input) as db, experiment_db.transaction(db):
                     experiment_db.register_sample(db, args.sample_id, sample, metadata)

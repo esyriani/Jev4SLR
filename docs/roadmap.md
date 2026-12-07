@@ -1,14 +1,18 @@
 # Roadmap
 
-1. Technical proof of concept.
-2. Dataset and protocol management.
-3. Experiment execution engine.
-4. Screening evaluation against human references.
-5. Prompt and primitive experimentation.
-6. Criterion-level task decomposition.
-7. Stability and execution efficiency.
-8. Probability calibration and screening policies.
-9. Prototype consolidation and benchmark readiness.
+| Increment | Objective |
+| --- | --- |
+| 1–4 | Infrastructure and baseline evaluation (completed) |
+| 5A | Decision primitives and uncertainty (completed) |
+| 5B | Thematic relevance clarification (completed) |
+| 5C | Preliminary validation (completed) |
+| 6A | Exclusion-oriented single-turn formulation (completed) |
+| 6B | COT versus SELECTION ([awaiting historical TRUSTSE prompt](prompt-strategy-audit.md)) |
+| 6C | Generalization to two additional SLRs |
+| 6D | Further single-turn prompt refinement, if justified |
+| 7 | Stability, concurrency, and execution efficiency |
+| 8 | Confidence calibration and prefiltering policies |
+| 9 | Benchmark preparation |
 
 ## Completed implementation scope
 
@@ -17,5 +21,8 @@
 - **Increment 3** persists the shared TRUSTSE sample, original and adapted COT prompts, and the E01 and E02 plans. It supports sequential execution, retry and resume, and paired CSV export. MockJev exercises the same workflow offline.
 - **Increment 4** evaluates Noul and binary Choice against human screening labels and exports confidence-based abstentions, confusion, metrics, and paired disagreements offline.
 - **Increment 5A** adds native categorical and confidence-based four-way Choice evaluation on the fixed TRUSTSE sample. It records abstention reasons, retention recall, and reference-stratified transitions between primitives.
+- **Increment 5B** varies thematic relevance in two matched prompt pairs on the fixed TRUSTSE sample. Controlled prompt comparisons verify the stored request difference and compare screening effectiveness offline.
+- **Increment 5C** validates four frozen Choice configurations on a disjoint TRUSTSE sample. Thresholds are selected from D1 before D2 inference, and reports distinguish preliminary validation from pooled development and validation evidence.
+- **Increment 6A** tests an exclusion-oriented formulation against the original binary and four-way COT configurations. D1 and D2 both inform the development analysis. Exact observed tradeoffs compare Work Saved with evidence loss.
 
-Live runs require explicit authorization. The 19-review benchmark is reserved for the subsequent empirical study.
+Live runs require explicit authorization. The full benchmark across the available SLRs follows the prototype as a separate empirical phase.

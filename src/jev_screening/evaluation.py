@@ -146,11 +146,22 @@ def metrics(matrix: Confusion) -> dict[str, float | None]:
     product = actual_positive * actual_negative * predicted_positive * predicted_negative
     recall = _ratio(tp, actual_positive)
     specificity = _ratio(tn, actual_negative)
+    workload = _ratio(predicted_positive + matrix.uk, matrix.evaluated)
+    work_saved = 1 - workload if workload is not None else None
+    abstention_rate = _ratio(matrix.uk, matrix.evaluated)
     return {
         "MCC": (tp * tn - fp * fn) / math.sqrt(product) if product else None,
         "balanced_accuracy": (recall + specificity) / 2 if recall is not None and specificity is not None else None,
         "precision": _ratio(tp, predicted_positive), "recall": recall, "specificity": specificity,
-        "NPV": _ratio(tn, predicted_negative), "workload": _ratio(predicted_positive + matrix.uk, matrix.evaluated),
-        "abstention_rate": _ratio(matrix.uk, matrix.evaluated), "coverage": _ratio(matrix.classified, matrix.evaluated),
+        "NPV": _ratio(tn, predicted_negative), "workload": workload,
+        "abstention_rate": abstention_rate, "coverage": _ratio(matrix.classified, matrix.evaluated),
         "retention_recall": _ratio(tp + matrix.uk_pos, matrix.positives),
+        "negative_exclusion_rate": _ratio(tn, matrix.negatives),
+        "workload_reduction": work_saved, "work_saved": work_saved,
+        "prefiltering_loss": _ratio(fn, matrix.positives),
+        "classification_loss": _ratio(fn, actual_positive),
+        "correctly_excluded_fraction": _ratio(tn, matrix.evaluated),
+        "exclusion_error_rate": _ratio(fn, predicted_negative),
+        "human_validation_fraction": _ratio(predicted_positive, matrix.evaluated),
+        "human_screening_fraction": abstention_rate,
     }

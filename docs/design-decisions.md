@@ -2,9 +2,11 @@
 
 ## Decisions and evidence
 
-Send the title and abstract as distinct state fields to the Decisions endpoint and pin the requested Jev version. Keep the request, raw response, native probabilities and confidence, and the execution record. Record the returned build and usage when available. Choice preserves the named distribution, including both MAYBE probabilities for four-way requests. The execution CSV retains the earlier threshold projection for inspection. Effectiveness evaluation derives its own decisions from supported native predictions. [OpenRouter Decisions guide](https://openrouter.ai/docs/guides/features/decisions)
+Send the title and abstract as distinct state fields to the Decisions endpoint and pin the requested Jev version. Keep the request, raw response, native probabilities and confidence, and the execution record. Record the returned build and usage when available. Choice preserves the named distribution, including both MAYBE probabilities for four-way requests. New execution CSVs leave the binary decision field blank for four-way Choice. The existing internal SQLite projection remains part of the saved execution record. Effectiveness evaluation derives decisions from the native evidence. [OpenRouter Decisions guide](https://openrouter.ai/docs/guides/features/decisions)
 
 MockJev is an HTTPX transport with deterministic response data generated from the request. For Choice with `K` options, it derives confidence from the returned probabilities using `(p_max - 1/K) / (1 - 1/K)`. The top-two gap agrees for binary Choice and can differ with more options. Saved MockJev responses keep their original values. The backend is frozen per experiment. Exports and evaluation reject combinations of MockJev and OpenRouter runs. [TypeSafe confidence calculation](https://docs.typesafe.ai/confidence#choice)
+
+The E05-D2 BibTeX comparison uses identical instructions, title, abstract, and Choice definitions. The opt-in plan adds the available entry as `state.bibtex` after removing source export wrapping quotes. Missing-value markers leave the request identical to the baseline. The plan fingerprint includes the opt-in setting. The comparison measures the effect of offering the entry under the original screening instructions.
 
 ## Prompt adaptations
 
@@ -13,6 +15,8 @@ The SCCPS example originally replaced references to TITLE and ABSTRACT with stat
 For TRUSTSE, the original prompt is data/trustse_COT.txt and the adapted prompt is data/trustse_COT_jev.txt. The adaptation replaces the task and input sentences with a reference to the title and abstract fields and the screening stage. It changes the final question to retention for full-text screening. The four steps, research questions, domain knowledge, eligibility criteria, and leniency are retained. The supplied prompt already omitted requests for JSON, self-reported confidence, and explanations. SQLite stores both exact texts and their fingerprints.
 
 The separate `data/trustse_COT_jev_four_way.txt` variant changes the task sentence and final decision instruction to explain when to use each Choice outcome. The MAYBE outcomes distinguish evidence that leans toward or against eligibility when information is insufficient for a definite decision. Both retain the article for further assessment. Jev supplies the structured answer and confidence. This variant leaves the E01–E03 protocol and eligibility criteria intact.
+
+E04 uses COT-REL from E02, and E05 uses COT-4WAY-REL from E03-MAYBE. Both replace the exact stored passage about security and exclusive topic focus. The replacement broadens the trust definition and invites direct or indirect contributions to the research questions. Each registration stores the immediate parent text and hash. The preparation script exports exact UTF-8 variants, diffs, and parent lineage. All eligibility, leniency, and decision instructions are retained.
 
 ## Sampling and resumption
 
@@ -61,10 +65,14 @@ UK reasons distinguish native MAYBE_INCLUDE and MAYBE_EXCLUDE from low-confidenc
 | Abstention rate | `UK / N` |
 | Coverage | `(TP+TN+FP+FN) / N` |
 | Retention recall | `(TP+UK_POS) / (TP+FN+UK_POS)` |
+| Negative exclusion rate | `TN / (TN+FP+UK_NEG)` |
+| Workload reduction | `1 - workload` |
 
 `N` is the sum of the human INCLUDE and EXCLUDE counts among evaluated articles. The six binary effectiveness metrics use only classified articles. Retention recall measures how many evaluated human INCLUDE articles are included or routed for further assessment. Read it with workload and coverage. A zero denominator yields an undefined metric. Balanced accuracy requires defined recall and specificity.
 
 Evaluation CSVs record the exact SQLite reference label, its mapped classification value, the column used, and the shared SHA-256 of the article-ID-to-raw-label mapping. The report fingerprints the selected attempt records separately from their total attempt counts. Paired reports match backend, article IDs, prompt, model, and reference snapshot. Known differing returned builds block paired interpretation. The common screening outcome space is INCLUDE, EXCLUDE, and UK. Transition matrices split by human reference, and binary agreement is undefined for four-way Choice. Confidence diagnostics group values by reference, confusion outcome, and four-way native category.
+
+Controlled prompt comparisons require the same backend, model version and returned build, sample, reference snapshot, evaluation policy, and saved execution settings. Every accepted request must match apart from the exact registered instructions. This verifies article contents, native criterion text and ordering, and provider settings. The comparison exports the two prompt fingerprints and unified diff. E04 against E05 is descriptive because both decision representation and final instructions differ.
 
 ### TRUSTSE limitations
 
@@ -72,3 +80,41 @@ Evaluation CSVs record the exact SQLite reference label, its mapped classificati
 - The protocol excludes secondary and tertiary studies even though the human INCLUDE sample contains a systematic literature review. Several eligibility criteria may require full text.
 - The provenance of `ScreenedDecision` and its equality with `FinalDecision` need investigation. Historical and current TRUSTSE populations have no verified article mapping.
 - Human INCLUDE prevalence is 50% by design. The MAYBE proportions describe this small diagnostic sample. The human labels are binary, and the operational equivalence of confidence values across primitives is unresolved.
+
+The separate [TRUSTSE provenance audit](trustse-provenance-audit.md) documents the local screening and label evidence.
+
+### Disjoint validation
+
+Increment 5C freezes E02, E04, E03-MAYBE, and E05 using their accepted D1 requests, exact prompt hashes, pinned model, and native criteria. The fixed 0.00–1.00 grid steps by 0.01. Among D1 thresholds with zero FN and retention recall one, the lowest workload wins and ties favor the smallest threshold. The manifests precede D2 inference. A D1 cutoff can fail to retain relevant articles on D2.
+
+D2 uses seed 43, the same complete-text eligibility and reference column, and a capacity-aware draw after excluding all 30 registered D1 articles. Its manifest fingerprints the ordered sample CSV and eligible population, records all excluded IDs, and identifies the 400 remaining eligible articles. Comparisons between samples are unpaired. The controlled prompt comparisons use matching D2 articles and cutoffs. Cross-primitive direction is a descriptive label projection. Both four-way MAYBE categories remain UK for effectiveness evaluation.
+
+The ranking diagnostics use pairwise AUROC with half credit for ties and noninterpolated average precision at distinct score thresholds. Brier score is reported for binary P(INCLUDE). The four-way derived scores support ranking only. Exclusion-discrimination AUROC conditions on native EXCLUDE and treats human EXCLUDE as positive. Ranking measures with a missing comparison class are reported as undefined. Pooled metrics are recomputed from disjoint article outcomes, and any build mismatch blocks pooling for that configuration.
+
+The source label stage remains unverified, so the results measure agreement with the stored benchmark reference. Balanced sampling fixes reference prevalence at 50%. One inference per article provides no estimate of within-model repeatability. D2 ceases to be independent preliminary validation data if its outcomes inform later prompts, decisions, or thresholds.
+
+### Exclusion-oriented single-turn prefiltering
+
+The prototype follows the prefiltering methodology and feature-oriented prompt experimentation described in *Systematic Reviews with AI: Practical Guidelines for LLM Integration*. Each independent request has one article and one final native decision. Definite EXCLUDE permits automatic removal, definite INCLUDE is routed to human validation, and UK is routed to full human screening. Both MAYBE categories always yield UK. These are proposed review actions, and their respective human time costs have yet to be measured.
+
+E06 (`COT-EXCL`) derives from E02, and E07 (`COT-4WAY-EXCL`) derives from E03-MAYBE. The treatment replaces the task formulation, final decision instructions, and native Choice descriptions. It changes both the direction of the question and its screening-stage framing. Prompt and request fingerprints, parent identifiers, native criterion text, and textual diffs are frozen before execution. The opt-in decision-formulation comparison validates the exact transformation and permits only the reviewed instruction and description changes. It checks native labels and order, sample contents, reference decisions, backend, primitive, all other inference settings, and the common returned build. Other comparison modes retain their existing checks.
+
+| Added field | Definition |
+| --- | --- |
+| Work Saved | `(TN+FN) / N`, numerically equivalent to `1 - workload` |
+| Prefiltering evidence loss | `FN / (TP+FN+UK_POS)` |
+| Classification loss | `FN / (TP+FN)` |
+| Correctly excluded fraction | `TN / N` |
+| Exclusion error rate | `FN / (TN+FN)` |
+| Human validation fraction | `(TP+FP) / N` |
+| Human screening fraction | `UK / N` |
+
+`N` is the evaluated population. Work Saved measures the fraction of articles automatically removed, including false negatives. Retention recall is the complement of prefiltering loss. NPV alone cannot establish prefiltering safety. Interpret it alongside evidence loss, absolute FN, and negative exclusion rate. MCC remains the principal conventional classification metric. Evaluation export version 5 adds fields while preserving previous calculations and compatibility with the version 4 frozen Increment 5C operating points.
+
+Both samples contribute development evidence. Pooled metrics combine the outcomes of disjoint articles under matching inference configurations and a common returned build. Exact observed cutoff analysis includes 0 and 1, applies confidence `< threshold` using rational boundaries, and keeps ties together. The separate all-retained reference routes all articles for full human screening. Observed Pareto points maximize Work Saved at a given or lower evidence loss. Under FN caps of 0–3, ties favor fewer FN and then the lower cutoff. The cap analysis compares actual exclusion sets and is retrospective.
+
+The TRUSTSE reference stage remains unresolved. Results measure agreement with stored decisions on two balanced samples and use one inference per configuration and article. The known secondary-study restriction, narrow domain framing, and criteria that can require full text are preserved. Jev confidence is uncalibrated for agreement with the human reference. Both samples inform prompt and operating-point development. No cutoff is independently validated here, and Work Saved counts articles rather than measured reviewer time.
+
+### COT versus SELECTION
+
+Use the historical TRUSTSE SELECTION prompt as the source for E08 and E09. The [source audit](prompt-strategy-audit.md) tracks its provenance. Preserve the original eligibility and logical conditions when adapting the input and response interfaces. If the protocols differ substantively, interpret the experiment as a comparison of two established configurations. The strict comparison still requires the same sample, article text, references, model build, native criteria, and option order.

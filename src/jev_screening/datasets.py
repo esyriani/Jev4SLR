@@ -2,6 +2,7 @@
 
 import csv
 import hashlib
+from difflib import unified_diff
 import io
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -74,3 +75,10 @@ def load_protocol(path: Path) -> tuple[str, str]:
     if not instructions.removeprefix("\ufeff").strip():
         raise ValueError("protocol file must contain screening instructions")
     return instructions, hashlib.sha256(raw).hexdigest()
+
+
+def protocol_diff(before: str, after: str, parent: str, variant: str) -> str:
+    lines = unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True),
+                         fromfile=parent, tofile=variant)
+    return "".join(line if line.endswith(("\n", "\r")) else line + "\n\\ No newline at end of file\n"
+                   for line in lines)

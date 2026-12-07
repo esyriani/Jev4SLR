@@ -154,6 +154,8 @@ def _screen(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     outcome = session.submit(request_json, model=args.model, primitive=args.primitive, threshold=args.threshold,
                              timeout=args.timeout, choice_options=choice_options)
     row.update(outcome.record())
+    if choice_options == 4:
+        row["decision"] = None
 
     try:
         storage.write_result(args.output, outcome.exchange.response_json, row)
@@ -166,10 +168,13 @@ def _screen(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return 1
     prediction = outcome.prediction
     label = "[MockJev] " if args.mock else ""
-    print(f"{label}{args.article_id}: {prediction.decision} "
-          f"(P(INCLUDE)={prediction.probability_include}, "
-          f"P(EXCLUDE)={prediction.probability_exclude}, threshold={args.threshold})")
-    if prediction.native_choice is not None:
+    if choice_options == 4:
+        print(f"{label}{args.article_id}: Native Choice {prediction.native_choice} (confidence={prediction.native_confidence})")
+    else:
+        print(f"{label}{args.article_id}: {prediction.decision} "
+              f"(P(INCLUDE)={prediction.probability_include}, "
+              f"P(EXCLUDE)={prediction.probability_exclude}, threshold={args.threshold})")
+    if choice_options == 2 and prediction.native_choice is not None:
         print(f"Native Choice: {prediction.native_choice} (confidence={prediction.native_confidence})")
     print(f"Artifacts saved to {args.output}.")
     return 0
@@ -221,6 +226,11 @@ def main(argv: list[str] | None = None) -> int:
 
     evaluate.add_argument("--experiment", required=True, action="append", type=_nonblank, help="repeat to select multiple experiments")
     compare.add_argument("--experiments", required=True, nargs=2, type=_nonblank, metavar=("FIRST", "SECOND"))
+    comparisons = compare.add_mutually_exclusive_group()
+    comparisons.add_argument("--prompt-comparison", action="store_true",
+                             help="verify that the registered screening instructions are the only request difference")
+    comparisons.add_argument("--decision-formulation-comparison", action="store_true",
+                             help="verify the exact TRUSTSE exclusion wording, including native outcome descriptions")
     for command in (evaluate, compare):
         command.add_argument("--confidence-threshold", type=_threshold,
                              help="minimum derived confidence (default: native categorical for four-way Choice, zero otherwise)")
@@ -232,6 +242,9 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--name", required=True, type=_nonblank)
     for command in (run, resume):
         command.add_argument("--dry-run", action="store_true", help="validate planned requests offline")
+    for command in (run, resume, export):
+        command.add_argument("--include-bibtex", action="store_true",
+                             help="use available article BibTeX as additional state")
     for command in (run, prompt):
         command.add_argument("--dataset", required=True, type=_nonblank)
         command.add_argument("--prompt", required=True, type=_nonblank)
@@ -255,7 +268,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             evaluation_reports.report(args.database, args.experiments if paired else args.experiment,
                                       args.confidence_threshold, paired=paired, allow_partial=args.allow_partial,
-                                      include_text=args.include_text, output=args.output)
+                                      include_text=args.include_text, output=args.output,
+                                      prompt_comparison=paired and args.prompt_comparison,
+                                      decision_formulation=paired and args.decision_formulation_comparison)
         except (OSError, ValueError, InvalidOperation, sqlite3.Error, csv.Error) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
@@ -278,7 +293,7 @@ def _experiment_command(args: argparse.Namespace) -> int:
                     print(f"Unavailable screening labels: {counts['unavailable']}")
                 print(sample["metadata_json"])
             elif args.command == "export":
-                count = experiments.export_results(db, args.name, args.output)
+                count = experiments.export_results(db, args.name, args.output, include_bibtex=args.include_bibtex)
                 print(f"Exported {count} rows to {args.output}.")
             else:
                 config = (experiments.Config(args.name, args.dataset, args.sample, args.prompt, args.model,
@@ -291,8 +306,8 @@ def _experiment_command(args: argparse.Namespace) -> int:
                     experiments.print_usage(db, config.name)
                 else:
                     if not args.dry_run:
-                        return experiments.execute(db, args.database, config)
-                    experiments.dry_run(db, experiments.prepare(db, config))
+                        return experiments.execute(db, args.database, config, include_bibtex=args.include_bibtex)
+                    experiments.dry_run(db, experiments.prepare(db, config, include_bibtex=args.include_bibtex))
     except KeyboardInterrupt:
         print("Execution interrupted. Use resume to continue the saved experiment.", file=sys.stderr)
         return 130

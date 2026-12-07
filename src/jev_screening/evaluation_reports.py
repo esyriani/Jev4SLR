@@ -4,23 +4,26 @@ import hashlib
 import json
 import sqlite3
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from statistics import mean, median
 
-from . import evaluation as policy, experiment_db as store, experiments, screening
+from . import evaluation as policy, exclusion_formulation, experiment_db as store, experiments, screening
+from .datasets import protocol_diff
 from .research import DECISION_COLUMNS, REFERENCE_LABELS
 from .storage import csv_bytes, new_artifacts
 
-EVALUATION_VERSION = "3"
+EVALUATION_VERSION = "5"
 CONTEXT_FIELDS = ("experiment_id", "dataset", "sample_id", "prompt", "model", "primitive", "backend", "choice_options")
 SIZE_FIELDS = ("N_expected", "N", "N_unevaluated", "N_classified", "N_failed", "N_pending", "N_invalid",
                "N_missing_reference", "N_positive", "N_negative")
 CONFUSION_FIELDS = ("TP", "TN", "FP", "FN", "UK", "UK_POS", "UK_NEG")
 METRIC_FIELDS = ("MCC", "balanced_accuracy", "precision", "recall", "specificity", "NPV", "workload",
-                 "abstention_rate", "coverage", "retention_recall")
+                 "abstention_rate", "coverage", "retention_recall", "negative_exclusion_rate", "workload_reduction",
+                 "work_saved", "prefiltering_loss", "classification_loss", "correctly_excluded_fraction",
+                 "exclusion_error_rate", "human_validation_fraction", "human_screening_fraction")
 NATIVE_COUNTS = {label: f"N_native_{label}" for label in screening.FOUR_CHOICE_CRITERIA}
 ABSTENTION_FIELDS = tuple(f"{code}{suffix}" for code in policy.ABSTENTION_REASONS.values()
                           for suffix in ("", "_POS", "_NEG"))
@@ -41,9 +44,10 @@ ARTICLE_FIELDS = (*CONTEXT_FIELDS, "article_id", *PREDICTION_FIELDS, "derived_co
 PAIRED_VALUES = ("experiment_id", *PREDICTION_FIELDS, "derived_confidence", "native_confidence_gap",
                  "confidence_discrepancy", *POLICY_FIELDS, "binary_decision", "screening_decision",
                  "abstention_reason", "confusion_category", "evaluation_status")
+COMPARISON_FIELDS = ("comparison_mode", "first_prompt", "second_prompt", "first_prompt_sha256", "second_prompt_sha256")
 PAIRED_FIELDS = ("article_id", "backend", *REFERENCE_FIELDS,
                  *(f"{side}_{field}" for side in ("first", "second") for field in PAIRED_VALUES),
-                 "binary_agreement", "screening_agreement")
+                 "binary_agreement", "screening_agreement", *COMPARISON_FIELDS)
 AGREEMENT_COUNTS = ("same_binary", "different_binary", "same_screening", "different_screening", "both_correct",
                     "both_incorrect", "only_first_correct", "only_second_correct", "both_uk", "only_first_uk",
                     "only_second_uk", "not_evaluated")
@@ -51,7 +55,7 @@ SCREENING_DECISIONS = (screening.INCLUDE, screening.EXCLUDE, policy.UK)
 TRANSITION_CONTEXT = tuple(f"{side}_{field}" for side in ("first", "second")
                            for field in ("experiment_id", *POLICY_FIELDS))
 TRANSITION_FIELDS = (*TRANSITION_CONTEXT, "references_sha256", "reference_decision", "first_screening_decision",
-                     "second_screening_decision", "count")
+                     "second_screening_decision", "count", *COMPARISON_FIELDS)
 DIAGNOSTIC_CONTEXT = ("experiment_id", "backend", "primitive", *POLICY_FIELDS, "references_sha256")
 NATIVE_CATEGORY_FIELDS = (*DIAGNOSTIC_CONTEXT, "native_choice", "human_include", "human_exclude", "total",
                           "human_include_proportion")
@@ -59,9 +63,17 @@ CONFIDENCE_FIELDS = (*DIAGNOSTIC_CONTEXT, "group", "label", "count", "mean", "me
 
 
 @dataclass(frozen=True)
+class RequestEvidence:
+    config: experiments.Config
+    instructions: str
+    requests: dict[str, bytes]
+
+
+@dataclass(frozen=True)
 class Report:
     summary: dict
     articles: list[dict]
+    evidence: RequestEvidence | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +81,7 @@ class Comparison:
     articles: list[dict]
     counts: dict[str, int | None]
     transitions: list[dict]
+    prompt_diff: str | None = None
 
 
 def _fingerprint(value) -> str:
@@ -140,7 +153,8 @@ def _evaluate_article(article: sqlite3.Row, attempt: sqlite3.Row | None, context
     return {**row, "evaluation_status": state, "error_message": error}
 
 
-def evaluate(db: sqlite3.Connection, name: str, threshold: Decimal | None = None, *, include_text: bool = False) -> Report:
+def evaluate(db: sqlite3.Connection, name: str, threshold: Decimal | None = None, *, include_text: bool = False,
+             include_requests: bool = False) -> Report:
     config = experiments.load_config(db, name)
     four_way = config.primitive == "choice" and config.choice_options == 4
     if threshold is None and not four_way:
@@ -172,6 +186,7 @@ def evaluate(db: sqlite3.Connection, name: str, threshold: Decimal | None = None
                           for row in rows if row.get("confusion_category") == policy.UK)
     native = Counter(row["native_choice"] for row in rows if row["evaluation_status"] == "evaluated")
     states = Counter(row["evaluation_status"] for row in rows)
+    prompt = store.read_prompt(db, sample["dataset_id"], config.prompt)
     fingerprint = db.execute("SELECT input_sha256 FROM jev_experiments WHERE experiment_id = ?", (name,)).fetchone()[0]
     summary = {
         **context, "confidence_threshold": threshold,
@@ -180,7 +195,7 @@ def evaluate(db: sqlite3.Connection, name: str, threshold: Decimal | None = None
         "N_failed": states["failed"], "N_pending": states["pending"],
         "N_invalid": states["invalid"], "N_missing_reference": sum(row["reference_decision"] is None for row in rows),
         **policy.metrics(matrix), "N_confidence_discrepancies": sum(row.get("confidence_discrepancy", False) for row in rows),
-        "prompt_sha256": store.read_prompt(db, sample["dataset_id"], config.prompt)["adapted_sha256"],
+        "prompt_sha256": prompt["adapted_sha256"],
         "evaluation_version": EVALUATION_VERSION, "experiment_input_sha256": fingerprint,
         "predictions_sha256": _fingerprint({article_id: {key: value for key, value in dict(row).items()
                                                         if key != "attempt_count"}
@@ -191,25 +206,99 @@ def evaluate(db: sqlite3.Connection, name: str, threshold: Decimal | None = None
     for reason, code in policy.ABSTENTION_REASONS.items():
         positive, negative = (abstentions[reason, label] for label in (screening.INCLUDE, screening.EXCLUDE))
         summary.update({code: positive + negative, f"{code}_POS": positive, f"{code}_NEG": negative})
-    return Report(summary, rows)
+    evidence = None
+    if include_requests:
+        evidence = RequestEvidence(config, prompt["instructions"], {
+            article_id: row["request_json"] for article_id, row in selected.items() if row["status"] == "ok"
+        })
+    return Report(summary, rows, evidence)
 
 
-def compare(first: Report, second: Report) -> Comparison:
+def _without_instructions(request: bytes, instructions: str, article_id: str, *,
+                          expected_criteria: dict[str, str] | None = None) -> dict:
+    try:
+        payload = json.loads(request, parse_float=Decimal)
+        question = payload["questions"][screening.QUESTION_ID]
+        actual = question.pop("instructions")
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f"Invalid stored screening request for article {article_id!r}.") from exc
+    if actual != instructions:
+        raise ValueError(f"Stored request instructions differ from the registered prompt for article {article_id!r}.")
+    if expected_criteria is not None:
+        criteria = question.pop("criteria", None)
+        if not isinstance(criteria, dict) or tuple(criteria.items()) != tuple(expected_criteria.items()):
+            raise ValueError(f"Decision formulation has incompatible native criteria or ordering for article {article_id!r}.")
+    return payload
+
+
+def _prompt_difference(first: Report, second: Report, article_ids: set[str], *, decision_formulation: bool = False) -> str:
+    left, right = first.evidence, second.evidence
+    if left is None or right is None or left.requests.keys() != article_ids or right.requests.keys() != article_ids:
+        raise ValueError("Prompt comparison requires accepted request evidence for every article.")
+    if left.config.primitive != right.config.primitive or left.config.choice_options != right.config.choice_options:
+        raise ValueError("Prompt comparison requires the same primitive and number of Choice options.")
+    if replace(left.config, name=right.config.name, prompt=right.config.prompt) != right.config:
+        raise ValueError("Prompt comparison requires matching saved experiment settings apart from the prompt and experiment ID.")
+    if first.summary["prompt_sha256"] == second.summary["prompt_sha256"]:
+        raise ValueError("Prompt comparison requires two different prompt fingerprints.")
+    original, revised = None, None
+    if decision_formulation:
+        if (exclusion_formulation.PARENT_PROMPTS.get(right.config.prompt) != left.config.prompt
+                or right.instructions != exclusion_formulation.transform(left.instructions, right.config.prompt)):
+            raise ValueError("The decision formulation must be the exact registered TRUSTSE treatment of its parent.")
+        original = screening.choice_criteria(left.config.choice_options)
+        revised = exclusion_formulation.native_criteria(right.config.prompt, right.config.primitive, right.config.choice_options)
+    for article_id in left.requests:
+        before = _without_instructions(left.requests[article_id], left.instructions, article_id, expected_criteria=original)
+        after = _without_instructions(right.requests[article_id], right.instructions, article_id, expected_criteria=revised)
+        # Keep the order of native options and all other fields in the emitted payload.
+        if before != after or json.dumps(before, default=str) != json.dumps(after, default=str):
+            scope = "the authorized decision formulation" if decision_formulation else "instructions"
+            raise ValueError(f"Prompt comparison found a request difference beyond {scope} for article {article_id!r}. "
+                             "Check article text, native criteria, and other inference parameters.")
+    difference = protocol_diff(left.instructions, right.instructions, left.config.prompt, right.config.prompt)
+    if decision_formulation:
+        difference += "\nNative Choice descriptions\n" + protocol_diff(
+            json.dumps(original, indent=2) + "\n", json.dumps(revised, indent=2) + "\n",
+            left.config.prompt + " criteria", right.config.prompt + " criteria")
+    return difference
+
+
+def compare(first: Report, second: Report, *, prompt_comparison: bool = False, decision_formulation: bool = False) -> Comparison:
+    if prompt_comparison and decision_formulation:
+        raise ValueError("Select one controlled comparison mode.")
+    controlled = prompt_comparison or decision_formulation
     experiments.require_same_backend(report.summary["backend"] for report in (first, second))
-    for field in ("dataset", "model", "prompt", "prompt_sha256"):
+    fields = ("dataset", "model") if controlled else ("dataset", "model", "prompt", "prompt_sha256")
+    if controlled:
+        if any(report.summary["evaluation_status"] != "complete" for report in (first, second)):
+            raise ValueError("Controlled prompt comparison requires two complete evaluations.")
+        fields += POLICY_FIELDS + REFERENCE_PROVENANCE_FIELDS
+    for field in fields:
         if first.summary.get(field) != second.summary.get(field):
             raise ValueError(f"Paired comparison requires matching {field}.")
     first_builds, second_builds = (
-        {row["model_returned"] for row in report.articles
-         if row["evaluation_status"] == "evaluated" and row.get("model_returned")}
+        {row.get("model_returned") or None for row in report.articles if row["evaluation_status"] == "evaluated"}
         for report in (first, second)
     )
-    if first_builds and second_builds and (first_builds != second_builds or len(first_builds) > 1):
+    if not controlled:
+        first_builds.discard(None)
+        second_builds.discard(None)
+    if ((first_builds and second_builds) or controlled) and (
+        first_builds != second_builds or len(first_builds) != 1 or None in first_builds
+    ):
         raise ValueError("Paired comparison requires a common returned model build. Review cross-build results separately.")
     first_rows = {row["article_id"]: row for row in first.articles}
     second_rows = {row["article_id"]: row for row in second.articles}
     if first_rows.keys() != second_rows.keys():
         raise ValueError("Paired comparison requires exactly the same article IDs.")
+    diff = None
+    if controlled:
+        diff = _prompt_difference(first, second, set(first_rows), decision_formulation=decision_formulation)
+    mode = "decision_formulation" if decision_formulation else "prompt" if prompt_comparison else "primitive"
+    provenance = {"comparison_mode": mode,
+                  **{f"{side}_{field}": report.summary.get(field)
+                     for side, report in (("first", first), ("second", second)) for field in ("prompt", "prompt_sha256")}}
     counts = dict.fromkeys(AGREEMENT_COUNTS, 0)
     binary_applicable = all(report.summary.get("choice_options") != 4 for report in (first, second))
     if not binary_applicable:
@@ -221,7 +310,7 @@ def compare(first: Report, second: Report) -> Comparison:
         references = {field: left[field] for field in REFERENCE_FIELDS}
         if any(value != right[field] for field, value in references.items()):
             raise ValueError(f"Paired comparison found incompatible human references for article {article_id!r}.")
-        row = {"article_id": article_id, "backend": first.summary["backend"], **references}
+        row = {"article_id": article_id, "backend": first.summary["backend"], **references, **provenance}
         for side, article in (("first", left), ("second", right)):
             row.update({f"{side}_{field}": article.get(field) for field in PAIRED_VALUES})
         if left["evaluation_status"] == right["evaluation_status"] == "evaluated":
@@ -253,13 +342,13 @@ def compare(first: Report, second: Report) -> Comparison:
                for side, report in (("first", first), ("second", second))
                for field in ("experiment_id", *POLICY_FIELDS)}
     matrices = [
-        {**context, "references_sha256": first.summary.get("references_sha256"),
+        {**context, **provenance, "references_sha256": first.summary.get("references_sha256"),
          "reference_decision": reference, "first_screening_decision": before,
          "second_screening_decision": after, "count": transitions[reference, before, after]}
         for reference in (screening.INCLUDE, screening.EXCLUDE)
         for before in SCREENING_DECISIONS for after in SCREENING_DECISIONS
     ]
-    return Comparison(rows, counts, matrices)
+    return Comparison(rows, counts, matrices, diff)
 
 
 def _diagnostics(reports: list[Report]) -> tuple[list[dict], list[dict]]:
@@ -323,6 +412,9 @@ def _print_report(reports: list[Report], paired: Comparison | None) -> None:
         print("Partial evaluation. N_unevaluated counts distinct articles. N_missing_reference can overlap "
               "with failures, pending attempts, and invalid predictions. Each column uses its own valid population.")
     if paired:
+        if paired.prompt_diff is not None:
+            print("\nControlled comparison. Verified changes in the saved requests.")
+            print(paired.prompt_diff, end="\n")
         print("\nPaired counts")
         for key, value in paired.counts.items():
             print(f"  {key}: {'N/A' if value is None else value}")
@@ -347,21 +439,25 @@ def _export(output: Path, reports: list[Report], paired: Comparison | None, *, i
                                           if row["first_confusion_category"] in ("FP", "FN")])
     files = {output / name: b"\xef\xbb\xbf" + csv_bytes(fields, ([row.get(field) for field in fields] for row in rows))
              for name, (fields, rows) in tables.items()}
+    if paired and paired.prompt_diff is not None:
+        files[output / "prompt-diff.txt"] = paired.prompt_diff.encode("utf-8")
     with new_artifacts(files, directory=output):
         pass
 
 
 def report(database: Path, names: list[str], threshold: Decimal | None, *, paired: bool, allow_partial: bool,
-           include_text: bool, output: Path | None) -> None:
+           include_text: bool, output: Path | None, prompt_comparison: bool = False, decision_formulation: bool = False) -> None:
     if len(names) != len(set(names)):
         raise ValueError("Select each experiment once.")
     with store.open_database(database, writable=False) as db:
         db.execute("BEGIN")
-        reports = [evaluate(db, name, threshold, include_text=include_text) for name in names]
+        reports = [evaluate(db, name, threshold, include_text=include_text,
+                            include_requests=prompt_comparison or decision_formulation)
+                   for name in names]
     experiments.require_same_backend(item.summary["backend"] for item in reports)
     if not allow_partial:
         _require_complete(reports)
-    comparison = compare(*reports) if paired else None
+    comparison = compare(*reports, prompt_comparison=prompt_comparison, decision_formulation=decision_formulation) if paired else None
     if output is not None:
         _export(output, reports, comparison, include_text=include_text)
     _print_report(reports, comparison)

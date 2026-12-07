@@ -111,6 +111,11 @@ def test_confusion_fixture_and_all_metrics():
         "MCC": 90 / math.sqrt(23100), "balanced_accuracy": 0.8, "precision": 8 / 11, "recall": 0.8,
         "specificity": 0.8, "NPV": 12 / 14, "workload": 16 / 30, "abstention_rate": 5 / 30, "coverage": 25 / 30,
         "retention_recall": 10 / 12,
+        "negative_exclusion_rate": 12 / 18,
+        "workload_reduction": 14 / 30,
+        "work_saved": 14 / 30, "prefiltering_loss": 2 / 12, "classification_loss": 2 / 10,
+        "correctly_excluded_fraction": 12 / 30, "exclusion_error_rate": 2 / 14,
+        "human_validation_fraction": 11 / 30, "human_screening_fraction": 5 / 30,
     })
     classified_only = metrics(Confusion(8, 12, 3, 2))
     assert {k: metrics(matrix)[k] for k in ("MCC", "balanced_accuracy", "precision", "recall", "specificity", "NPV")} == {
@@ -135,5 +140,7 @@ def test_no_evaluated_and_all_unknown_populations():
     result = metrics(Confusion(uk_pos=2, uk_neg=3))
     assert result == {"MCC": None, "balanced_accuracy": None, "precision": None, "recall": None,
                       "specificity": None, "NPV": None, "workload": 1, "abstention_rate": 1, "coverage": 0,
-                      "retention_recall": 1}
+                      "retention_recall": 1, "negative_exclusion_rate": 0, "workload_reduction": 0, "work_saved": 0,
+                      "prefiltering_loss": 0, "classification_loss": None, "correctly_excluded_fraction": 0,
+                      "exclusion_error_rate": None, "human_validation_fraction": 0, "human_screening_fraction": 1}
     assert metrics(Confusion(tn=1, uk_neg=1))["retention_recall"] is None
