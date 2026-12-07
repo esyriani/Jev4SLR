@@ -44,8 +44,8 @@ The four primary comparator runs are complete on `typesafe/jev-1.14-20261014`. E
 | D1, seed 42 | 30 | 15 / 15 | `88cbebe1b2dbf74b05067469306aea682ac7966454da008c91131f9face699f6` |
 | D2, seed 43 | 30 | 15 / 15 | `ca0aa63d433be191be6fa38e21e4a0131308fdab7d39b6c550083bd4a3b25e9c` |
 
-## Implementation sequence
+## Source audit and candidate selection
 
 1. Archived and fingerprinted the researcher-supplied SELECTION source and completed the component comparison above.
-2. Adapt the input and final response instructions, preserve the criteria and decision logic, and register the two variants. Verify the diffs and fingerprint the four dry runs before execution.
-3. Use the existing sequential runner and strict prompt-comparison mode. Reuse the Increment 6A operating-point analysis for D1, D2, and pooled development evidence, including exact exclusion-set comparisons with prior COT configurations.
+2. Increment 8B determines whether a Jev SELECTION adaptation belongs among the candidates. Preserve the criteria and decision logic if selected, and verify its textual diff and request fingerprints before any inference.
+3. Increment 8A governs population and reference alignment for the comparative evaluation. [Alignment report and reproduction](experiments/8a-alignment.md)

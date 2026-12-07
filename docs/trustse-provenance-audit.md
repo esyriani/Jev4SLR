@@ -21,7 +21,9 @@ The [PostgreSQL dump](../data/results.sql) and [SQLite snapshot](../data/results
 
 Every row records two reviewers and an empty mode. Inclusion rationales are empty. Exclusion rationales are populated for 106 of 360 excluded rows. The local [reference reader](../src/jev_screening/research.py) selects the requested column, and the [reference exporter](../scripts/export_reference_dataset.py) reads `ScreenedDecision`. Neither operation creates or copies values into the source columns.
 
-The published review reports distinct title-and-abstract and full-text stages, followed by snowballing and 112 final manuscripts. Equality in the dump therefore establishes when the labels were already equal, while the upstream assignment of stages remains unresolved. No verified stage-level import mapping or adjudication history was available. The experiments measure agreement with the stored benchmark field `Articles.ScreenedDecision`. The field name alone cannot establish that all values came from title-and-abstract screening. [Original review, Sections 3.2.3–3.2.6](https://link.springer.com/article/10.1007/s10664-022-10238-y)
+The upstream curation script reads `SLR paper?` from the `Selected manuscripts` worksheet. It selects the rows marked `Yes`, assigns `Included` by exact title membership in that list, and assigns `Excluded` to the other titles. It copies `screened_decision` into `final_decision`. The two exported columns therefore encode one benchmark decision. [Pinned curation script](https://github.com/geodes-sms/IFT3150-ProjetCurationMetadonnees/blob/2d7da508fe1a40de23af2c2eb2cda3d79318d7e3/Scripts/datasets/TrustSE.py#L73-L105)
+
+The source worksheet is headed as the result of applying inclusion and exclusion criteria. Its 556 titled rows contain 112 `Yes` flags, 139 named exclusion reasons, and 305 blank flags. The published review describes separate title-and-abstract screening, full-text quality assessment, and 112 final manuscripts after snowballing. The workbook and script establish the source inclusion flag. They leave the stage and reason behind each blank flag unresolved. Report agreement with the stored benchmark references. [Original review, Sections 3.2.3–3.2.6](https://link.springer.com/article/10.1007/s10664-022-10238-y)
 
 ## Historical aggregate reference
 
@@ -37,9 +39,10 @@ These aggregate artifacts are stored outside the Jev experiment registry and eva
 | --- | ---: | ---: | ---: |
 | EASE AI-Data benchmark draft | 112 | 441 | 553 |
 | Historical COT and SELECTION, per prompt | 109 | 421 | 530 |
+| Public curation, complete title and abstract | 109 | 421 | 530 |
 | Current snapshot and corpus export | 91 | 360 | 451 |
 | Current complete-text pool | 88 | 342 | 430 |
 
 The historical population exceeds the current snapshot by 79 records in total, with 18 more INCLUDE labels and 61 more EXCLUDE labels. These are differences between source totals. The historical outcome CSV has zero exact article-ID matches with the current SQLite snapshot and lacks titles and DOIs for alternate matching. The local drafts describe general curation and give population counts, but the TRUSTSE-specific mapping, removal reasons, and reference stages remain unresolved. The 21 missing abstracts explain the separate reduction from 451 to 430 within the current snapshot.
 
-The authors describe a stage-by-stage manuscript inventory in their replication package. Its Figshare landing page was available, but the download returned an empty response during this audit. An accessible copy of that inventory, the historical ID-to-article mapping, and the upstream TRUSTSE import rules are the evidence needed to resolve which stages the current labels represent and how the populations differ. [Authors' replication package](https://figshare.com/s/dadba2e7b3a6ab71ef18)
+For Increment 9, the researcher accepted the 530 complete-text curation rows as the operational benchmark for aggregate comparison. The curation lineage and identical totals support the comparison, with historical article-level identity unverified. Development overlap must be disclosed. The archived GPT-4-Turbo operating points support aggregate counts and metrics. The study does not claim article-level pairing or paired statistical comparisons. [Increment 8A alignment](experiments/8a-alignment.md) · [Authors' replication package](https://figshare.com/s/dadba2e7b3a6ab71ef18)

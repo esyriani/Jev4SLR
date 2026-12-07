@@ -198,9 +198,15 @@ To reproduce the offline exports from completed runs, copy `configuration-manife
 
 ## COT versus SELECTION
 
-The original TRUSTSE SELECTION prompt supplied by the researcher is archived. The [prompt strategy audit](docs/prompt-strategy-audit.md) records its fingerprint, explicit ANY-exclusion rule, and verified COT comparators. Increment 6B adapts the prompt for E08 and E09 before validating the experiment plans.
+The original TRUSTSE SELECTION prompt supplied by the researcher is archived. The [prompt strategy audit](docs/prompt-strategy-audit.md) records its fingerprint, explicit ANY-exclusion rule, and verified COT comparators. The [comparative evaluation roadmap](docs/roadmap.md) now considers whether to adapt SELECTION during candidate selection in 8B.
 
 The supplied historical COT and SELECTION matrices and their computed metrics are archived separately from the Jev runs. The archive covers the historical 530-article population. [Historical reference and population audit](docs/trustse-provenance-audit.md#historical-aggregate-reference)
+
+Increment 8A checks article and reference alignment, freezes the known development membership, and documents which historical metrics can be used for a future comparison. [Run the offline alignment audit](docs/experiments/8a-alignment.md)
+
+Increment 8B compares the eight Jev configurations on D1, D2, and their pooled development population. The later aggregate comparison uses the approved 530 complete-text curation articles and discloses development overlap. [8B workflow and outputs](docs/experiments/8b-selection.md)
+
+Increment 8C evaluates exact exclusion-score boundaries on the saved E02 and E07 predictions, checks transfer between D1 and D2, and freezes the two policies before benchmark execution. [Offline policy analysis and manifest](docs/experiments/8c-exclusion-policy.md)
 
 ## Reproduce the D2 stability experiments
 

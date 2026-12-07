@@ -43,7 +43,7 @@ The TRUSTSE reference stage remains unresolved. Results measure agreement with s
 
 ### COT versus SELECTION
 
-Use the historical TRUSTSE SELECTION prompt as the source for E08 and E09. The [source audit](prompt-strategy-audit.md) tracks its provenance. Preserve the original eligibility and logical conditions when adapting the input and response interfaces. If the protocols differ substantively, interpret the experiment as a comparison of two established configurations. The strict comparison still requires the same sample, article text, references, model build, native criteria, and option order.
+The [source audit](prompt-strategy-audit.md) records the original TRUSTSE SELECTION text for possible Jev adaptation during candidate selection in 8B. Preserve original eligibility and logical conditions when adapting the input and response interfaces. A controlled comparison within Jev requires the same sample, article text, references, model build, native criteria, and option order. The historical GPT-4-Turbo comparison allows model-appropriate screening interfaces with shared article and reference evidence. [Comparative alignment](experiments/8a-alignment.md)
 
 ### Repeated inference measures
 

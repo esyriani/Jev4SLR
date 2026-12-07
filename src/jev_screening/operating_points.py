@@ -81,9 +81,10 @@ def no_prefiltering(native: list[dict]) -> OperatingPoint:
     return OperatingPoint(None, matrix, frozenset(), frozenset())
 
 
-def nondominated(points: list[OperatingPoint]) -> list[OperatingPoint]:
+def nondominated(points: list[OperatingPoint], *, include_no_prefiltering: bool = False) -> list[OperatingPoint]:
     """Find observed points with no weak improvement in both exact objectives."""
-    eligible = [point for point in points if point.threshold is not None and point.distinct_outcome and point.matrix.positives]
+    eligible = [point for point in points if (include_no_prefiltering or point.threshold is not None)
+                and point.distinct_outcome and point.matrix.positives]
     result = []
     for point in eligible:
         loss = Fraction(point.matrix.fn, point.matrix.positives)

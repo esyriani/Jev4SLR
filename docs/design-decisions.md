@@ -30,6 +30,26 @@ The existing SQLite schema supports the reference bindings. Its exact-shape chec
 
 The [evaluation methodology](evaluation-methodology.md) defines the screening policies, confidence tolerance, and metrics.
 
+### Historical comparative evidence
+
+The [Increment 8A audit](experiments/8a-alignment.md) keeps the historical outcome-ID namespace, public curation keys, and revised SQLite IDs explicit. The researcher approved the 530 complete-text curation articles for aggregate comparison, supported by the dataset provenance and the identical totals of 109 INCLUDE and 421 EXCLUDE. Historical article-level equivalence remains unverified. The planned study separates frozen-policy results from retrospective confidence sweeps and discloses development overlap. Reciprocal unique bibliographic evidence may establish correspondence across versions. Approximate title matches and unresolved duplicates stay pending, and human references are excluded from matching.
+
+The [curation source audit](trustse-provenance-audit.md#label-stages) establishes that `screened_decision` comes from the workbook's `SLR paper?` flag and that `final_decision` copies it. Evaluation describes agreement with the stored benchmark reference. This provenance finding preserves the exact stored labels and historical fingerprints.
+
+Historical TP, TN, FP, FN, and UK are archived outcome categories. Only definite categories can establish the associated mapped reference and reported direction. Original native responses, score values, and gold labels without article-level evidence stay unavailable. The snapshot manifest binds the auditable evidence and confirmed mapping to logical fingerprints, with an explicit missing-original status when the raw dataset is unavailable. SQLite experiment records remain outside the dataset fingerprint. Existing metric definitions and protocol artifacts are used for the comparison.
+
+### Development candidate selection
+
+Increment 8B holds the D1 and D2 memberships, title and abstract, model build, and native outcome definitions fixed between the COT and SELECTION pairs. It changes the instructions alone in each same-primitive pair. E08 uses the researcher text directly, while E09 uses the existing four-way response instructions after the SELECTION criteria. Pooling uses the two disjoint samples and recomputes metrics from the combined article outcomes.
+
+Assess prefiltering at equal false-negative budgets of zero through three on the pooled development data. Keep exact thresholds as retrospective evidence. A candidate that saves less work at each tested budget may still supply a distinct native distribution for offline scoring, when its split results and exclusion sets justify retaining it. [Increment 8B workflow](experiments/8b-selection.md)
+
+### Frozen exclusion-only policies
+
+`choice_exclusion_score_v1` applies an inclusive score gate only to a definite EXCLUDE from the zero-cutoff evaluator. Definite INCLUDE goes to human validation. Both native MAYBE outcomes go to full human screening. Execution failures and missing or invalid predictions receive separate statuses.
+
+Use exact rational scores over the saved native probabilities. Treat positive affine score transforms as equivalent gate families. The 8C manifest freezes the selected binary and four-way policies, exact thresholds, reference and membership fingerprints, and decision rules. Threshold transfer uses both development directions and supplies exploratory evidence. The benchmark evaluates these policies as frozen, then reports retrospective tradeoffs separately. [8C procedure and artifacts](experiments/8c-exclusion-policy.md)
+
 ### Bounded concurrent execution
 
 Use a bounded thread pool because the synchronous HTTPX client supports sharing connections across threads. Workers send and validate one prepared request and return the outcome. Only the coordinator accesses the experiment database and records progress. As of Increment 7D, it commits one registration group for the available slots before dispatch. When a worker completes, it writes the outcomes that are already available in one transaction. Workers can continue their independent exchanges during these short transactions. The separate process lock prevents a second executor from scheduling the same work. Exports read persisted sample ordinal. [HTTPX Client API](https://www.python-httpx.org/api/)

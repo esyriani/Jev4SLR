@@ -30,13 +30,15 @@ def _context(sample, config, result, point="native"):
             "returned_builds": "|".join(sorted(build or "unreported" for build in returned_builds(result)))}
 
 
-def _accepted_execution(db, manifest, output):
+def accepted_execution(db, manifest, output, *, sessions=()):
     durations = defaultdict(list)
     timing_file = output / "execution.jsonl"
     if timing_file.exists():
         for line in timing_file.read_text(encoding="utf-8").splitlines():
             record = json.loads(line)
             durations[record["experiment_id"]].append(record["wall_seconds"])
+    for record in sessions:
+        durations[record["experiment_id"]].append(record["wall_seconds"])
     summaries = []
     for name, plan in manifest["plans"].items():
         accepted = experiments.selected_attempts(db, name)
@@ -75,7 +77,7 @@ def _load(database, output):
     with store.open_database(database, writable=False) as db:
         if sample_provenance(db, database.parent) != manifest["development_samples"]:
             raise ValueError("TRUSTSE sample provenance differs from the frozen plan.")
-        execution = _accepted_execution(db, manifest, output)
+        execution = accepted_execution(db, manifest, output)
         for sample, (_, suffix) in SAMPLES.items():
             for config in CONFIGURATIONS:
                 name = config + suffix
@@ -169,7 +171,7 @@ def _paired(data, tables):
                                                                                 "value": field, **distribution(deltas)})
 
 
-def _diagnose(sample, config, result, tables):
+def diagnose(sample, config, result, tables):
     context = _context(sample, config, result)
     rows = result.articles
     native, confidence = reports._diagnostics([result])
@@ -198,7 +200,7 @@ def _diagnose(sample, config, result, tables):
     tables["ranking-diagnostics"].extend({**context, **row} for row in ranking_diagnostics(rows, result.summary["choice_options"]))
 
 
-def _operating(native, tables):
+def operating(native, tables, *, contrasts=CONTRASTS):
     matched = {}
     for (sample, config), result in native.items():
         context = _context(sample, config, result)
@@ -219,7 +221,7 @@ def _operating(native, tables):
             matched[config, cap] = point
             tables["matched-evidence-loss-operating-points"].append({**context, "maximum_FN": cap, "feasible": point is not None,
                                                                      **(point.metrics() if point else {})})
-    for parent, treatment in CONTRASTS:
+    for parent, treatment in contrasts:
         originals = native.get(("pooled", parent)), native.get(("pooled", treatment))
         if None in originals or not compatible_builds(*originals):
             continue
@@ -255,10 +257,10 @@ def report(database: Path, output: Path) -> None:
         tables["pooled-D1-D2" if sample == "pooled" else "summary-D1-D2"].append({**context, **result.summary})
         if point == "native":
             native[sample, config] = result
-            _diagnose(sample, config, result, tables)
+            diagnose(sample, config, result, tables)
         if sample != "pooled" and config in TREATMENTS:
             tables["predictions-6a"].extend({**context, **row} for row in result.articles)
-    _operating(native, tables)
+    operating(native, tables)
     for label in ("native-changes", "disagreements", "misclassified-articles"):
         tables.setdefault(label, [])
     paired_columns = (*reports.PAIRED_FIELDS, *TEXT)

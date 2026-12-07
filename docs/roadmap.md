@@ -7,16 +7,19 @@
 | 5B | Thematic relevance clarification (completed) |
 | 5C | Preliminary validation (completed) |
 | 6A | Exclusion-oriented single-turn formulation (completed) |
-| 6B | COT versus SELECTION. [Original prompt archived and audited](prompt-strategy-audit.md). E08 and E09 adaptation and validation pending. |
+| 6B | [Original SELECTION prompt archived and audited](prompt-strategy-audit.md). Candidate selection now falls under 8B. |
 | 6C-PREP | [Scientific reproducibility and multi-SLR preparation](experiments/6c-prep.md) (completed offline) |
-| 6C | First additional SLR is BEHAVE, pending reference-stage and protocol verification. A second dataset awaits approval. |
-| 6D | Further single-turn prompt refinement, if justified |
 | 7A | Decision, confidence, and prefiltering stability (brought forward and completed) |
 | 7B | Bounded concurrent execution engine (completed) |
 | 7C | Execution efficiency and concurrency evaluation (completed) |
 | 7D | Execution bottleneck diagnosis and optimization (completed) |
-| 8 | Confidence calibration and prefiltering policies |
-| 9 | Benchmark preparation |
+| 8A | [Dataset alignment and comparative evaluation preparation](experiments/8a-alignment.md) (audit complete) |
+| 8B | [Finalize candidate Jev configurations on D1 and D2](experiments/8b-selection.md) (completed) |
+| 8C | [Freeze the two Jev exclusion policies using D1 and D2](experiments/8c-exclusion-policy.md) (completed offline) |
+| 9 | [Evaluate the frozen Jev policies on the 530-article curation corpus](../results/evaluation/8c-trustse-exclusion-policy/increment-9-execution-plan.md) and compare aggregate results with the two archived GPT-4-Turbo operating points |
+| 10 | Comparative evaluation across additional SLRs with verified historical baselines and reference provenance |
+
+The remaining study focuses on whether Jev can save more screening work at equivalent or lower evidence loss. The approved operational TRUSTSE benchmark has 530 complete-text articles, including 109 INCLUDE and 421 EXCLUDE references. Curation provenance and identical class totals support aggregate comparison with the historical archive. Historical article identity remains unverified, and article-level paired comparisons are outside scope. Report frozen-policy performance separately from retrospective sweeps and disclose development overlap. BEHAVE remains the approved additional candidate for provenance work under Increment 10.
 
 ## Completed implementation scope
 
@@ -33,4 +36,4 @@
 - **Increment 7C** evaluates actual short-batch throughput and stability across five concurrency limits in three randomized TRUSTSE blocks. It records a heuristic concurrency recommendation and conditional benchmark projections.
 - **Increment 7D** profiles SQLite commit overhead, groups durable writes, and verifies the result on matched offline workloads and two randomized live blocks. The live study supports concurrency 8 for short TRUSTSE runs and leaves sustained provider capacity open.
 
-Live runs require explicit authorization. The full benchmark across the available SLRs follows the prototype as a separate empirical phase.
+Live runs require explicit authorization. Increment 9 follows policy selection and freezing in 8C. Additional SLRs require their own provenance and comparability checks.

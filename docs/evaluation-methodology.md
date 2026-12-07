@@ -67,9 +67,15 @@ Corpus measures use the number of articles the experiment was expected to screen
 
 A failed, pending, missing, or invalid prediction retains the article for human review. It contributes neither an automatic exclusion nor a confusion-category UK. A valid exclusion without a reference contributes to corpus Work Saved and is counted separately. Its correctness is unavailable. With complete references, the automatic exclusion count equals `TN + FN`.
 
+## Exclusion-only policy
+
+The existing zero-cutoff outcome determines eligibility to exclude. A definite EXCLUDE qualifies for removal if its score equals or exceeds the exact threshold. Below-threshold EXCLUDE and both native MAYBE outcomes become UK. Definite INCLUDE goes to human validation at every exclusion score threshold. At equivalent exclusion gates, this routing can change conventional classification metrics and coverage while preserving automatic exclusions, Work Saved, and evidence loss.
+
+Unprocessed articles are retained for human screening and reported separately from UK. Corpus Work Saved uses expected membership. Corpus evidence loss uses all known reference INCLUDE labels, including retained execution failures. The conventional evaluation still uses valid predictions with reference labels.
+
 ## Ranking diagnostics
 
-The ranking diagnostics use AUROC with half credit for tied positive–negative pairs and noninterpolated average precision at distinct score thresholds. Brier score is reported for binary P(INCLUDE). The four-way derived scores support ranking only. Exclusion-discrimination AUROC conditions on native EXCLUDE and treats human EXCLUDE as positive. Ranking measures with a missing comparison class are reported as undefined. Pooled metrics are recomputed from disjoint article outcomes, and any build mismatch blocks pooling for that configuration.
+The ranking diagnostics use AUROC with half credit for tied positive–negative pairs and noninterpolated average precision at distinct score thresholds. Brier score is reported for binary P(INCLUDE). Legacy exclusion-discrimination AUROC conditions on native EXCLUDE. Under the exclusion-only policy it conditions on the configuration's zero-cutoff EXCLUDE predictions. Both use reference EXCLUDE as the positive class. Ranking measures with a missing comparison class are reported as undefined. Pooled metrics are recomputed from disjoint article outcomes, and any build mismatch blocks pooling for that configuration.
 
 ## Agreement on repeated predictions
 
