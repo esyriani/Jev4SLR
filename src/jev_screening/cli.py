@@ -20,6 +20,13 @@ def _nonblank(value: str) -> str:
     return value
 
 
+def _concurrency(value: str) -> int:
+    try:
+        return experiments.validate_concurrency(int(value))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("Concurrency must be a positive integer.") from exc
+
+
 def _threshold(value: str) -> Decimal:
     try:
         number = Decimal(value)
@@ -242,6 +249,8 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--name", required=True, type=_nonblank)
     for command in (run, resume):
         command.add_argument("--dry-run", action="store_true", help="validate planned requests offline")
+        command.add_argument("--concurrency", type=_concurrency, default=experiments.DEFAULT_CONCURRENCY,
+                             help="maximum simultaneous article requests (default: %(default)s)")
     for command in (run, resume, export):
         command.add_argument("--include-bibtex", action="store_true",
                              help="use available article BibTeX as additional state")
@@ -306,8 +315,10 @@ def _experiment_command(args: argparse.Namespace) -> int:
                     experiments.print_usage(db, config.name)
                 else:
                     if not args.dry_run:
-                        return experiments.execute(db, args.database, config, include_bibtex=args.include_bibtex)
-                    experiments.dry_run(db, experiments.prepare(db, config, include_bibtex=args.include_bibtex))
+                        return experiments.execute(db, args.database, config, include_bibtex=args.include_bibtex,
+                                                   concurrency=args.concurrency)
+                    experiments.dry_run(db, experiments.prepare(db, config, include_bibtex=args.include_bibtex),
+                                        concurrency=args.concurrency)
     except KeyboardInterrupt:
         print("Execution interrupted. Use resume to continue the saved experiment.", file=sys.stderr)
         return 130

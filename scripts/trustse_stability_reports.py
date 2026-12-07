@@ -11,7 +11,7 @@ from pathlib import Path
 from jev_screening import evaluation as policy, evaluation_reports as reports, experiment_db as store, experiments, screening
 from jev_screening.storage import csv_bytes, new_artifacts
 from scripts.repeat_trustse import EVENTS, REPETITIONS, read_manifest, verify_group
-from scripts.stability_metrics import CONFIDENCES, decision_stability, distribution_stability, numeric_summary, numeric_variation, operational_stability
+from scripts.stability_metrics import CONFIDENCES, agreement, decision_stability, distribution_stability, numeric_summary, numeric_variation, operational_stability
 from scripts.trustse_validation_reports import distribution
 from scripts.validate_trustse import DESCRIPTIVE
 
@@ -131,7 +131,7 @@ def _subset(rows, label):
     return rows if label == "all" else [row for row in rows if row["reference_decision"] == label]
 
 
-def _native_and_numeric(tables, context, native, original, names, options):
+def _native_and_numeric(tables, context, native, original, names, options, *, policy_screening=False):
     fields = _measurement_values(options)
     decisions, divergences, numeric, association = [], [], [], []
     for key, history in original.items():
@@ -142,6 +142,8 @@ def _native_and_numeric(tables, context, native, original, names, options):
                    "request_sha256": history["request_sha256"], "reference_decision": history["reference_decision"],
                    "observed": len(rows)}
         decision = decision_stability(choices, options)
+        if policy_screening:
+            decision["screening_agreement"] = agreement(row["screening_decision"] for row in rows)
         choices_by_repeat = {row["repetition"]: row["native_choice"] for row in rows}
         per_repeat = {f"native_{i:02}": choices_by_repeat.get(i) for i in range(1, REPETITIONS + 1)}
         decisions.append({**details, **decision, **per_repeat})

@@ -11,7 +11,8 @@
 | 6C | Generalization to two additional SLRs |
 | 6D | Further single-turn prompt refinement, if justified |
 | 7A | Decision, confidence, and prefiltering stability (brought forward and completed) |
-| 7B | Concurrency and execution efficiency |
+| 7B | Bounded concurrent execution engine (completed) |
+| 7C | Execution efficiency and concurrency evaluation (completed) |
 | 8 | Confidence calibration and prefiltering policies |
 | 9 | Benchmark preparation |
 
@@ -26,5 +27,7 @@
 - **Increment 5C** validates four frozen Choice configurations on a disjoint TRUSTSE sample. Thresholds are selected from D1 before D2 inference, and reports distinguish preliminary validation from pooled development and validation evidence.
 - **Increment 6A** tests an exclusion-oriented formulation against the original binary and four-way COT configurations. D1 and D2 both inform the development analysis. Exact observed tradeoffs compare Work Saved with evidence loss.
 - **Increment 7A** measures native, probability, confidence, and operational stability over five repeated requests per article and configuration on D2. The original executions provide a separate temporal reference.
+- **Increment 7B** runs independent requests with bounded concurrency, serialized persistence, graceful interruption, and session telemetry. Offline MockJev tests exercise the engine before live scalability evaluation.
+- **Increment 7C** evaluates actual short-batch throughput and stability across five concurrency limits in three randomized TRUSTSE blocks. It records a heuristic concurrency recommendation and conditional benchmark projections.
 
 Live runs require explicit authorization. The full benchmark across the available SLRs follows the prototype as a separate empirical phase.

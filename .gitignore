@@ -15,3 +15,4 @@ dist/
 request.json
 response.json
 *.jev-lock
+*.jev-execution.jsonl

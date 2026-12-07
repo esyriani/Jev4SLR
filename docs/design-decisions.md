@@ -128,3 +128,63 @@ Article-level pairwise agreement equally weights the ten unordered pairs of five
 Analyze native agreement, three-way screening agreement, and automatic exclusion separately. An exclusion confidence crossing has a stable native category and moves between EXCLUDE and low-confidence EXCLUDE routed to UK. The report uses the six prespecified grid points and the 5C frozen cutoffs of 0.81 for E02 and 0.65 for E03-MAYBE. Complete articles contribute to stability summaries within each returned build. Complete 30-article repetitions contribute to effectiveness variability within the matching build. Historical comparisons are separate and explicitly identify build changes.
 
 The 30 D2 articles are the units of analysis, and the five repeated results for each article are related observations. The experiment measures observed reproducibility at the API’s returned precision. It cannot establish exact underlying probabilities or fresh inference for responses served by a cache. Each operational decision still uses one independent request.
+
+### Bounded concurrent execution
+
+Use a bounded thread pool because the synchronous HTTPX client supports sharing connections across threads. Workers send and validate one prepared request and return the outcome. Only the coordinator accesses the experiment database and records progress. It commits an attempt before dispatch and commits the completed response independently. The experiment database has no open transaction during network operations. The separate process lock prevents a second executor from scheduling the same work. Exports read persisted sample ordinal. [HTTPX Client API](https://www.python-httpx.org/api/)
+
+```mermaid
+sequenceDiagram
+    participant Runner as Coordinator
+    participant DB as SQLite
+    participant Pool as Worker pool
+    participant HTTP as Shared HTTPX client
+    participant Jev as Jev Decisions API
+    Runner->>DB: Load frozen plan and accepted attempts
+    loop For each free worker slot
+        Runner->>DB: Commit running attempt
+        Runner->>Pool: Dispatch one article
+    end
+    par First worker completes
+        Pool->>HTTP: Send article A
+        HTTP->>Jev: Submit one screening question for A
+        Jev-->>HTTP: Return decision and usage for A
+        HTTP-->>Pool: Return body and timing for A
+        Pool-->>Runner: Return outcome for A
+        Runner->>DB: Commit outcome for A
+        Runner->>DB: Commit next eligible attempt
+        Runner->>Pool: Refill the freed slot
+    and Another worker is still active
+        Pool->>HTTP: Send article B
+        HTTP->>Jev: Submit one screening question for B
+        Jev-->>HTTP: Return decision and usage for B
+        HTTP-->>Pool: Return body and timing for B
+        Pool-->>Runner: Return outcome for B
+        Runner->>DB: Commit outcome for B
+    end
+```
+
+`--concurrency` controls the current session with a default of 1. Socket reuse preserves the request body and strips response cookies from subsequent requests. The coordinator releases the worker slot during an article’s backoff so another article can run. A 429 may delay the retry beyond the usual backoff via `Retry-After`. Retry delays are scheduled within the session. Ctrl+C stops admission and drains dispatched attempts subject to HTTPX’s configured phase timeouts. A hard interruption can leave a running row. Resume recovers it within the saved budget and skips accepted work. The unique accepted-success constraint prevents duplicate accepted predictions. It remains possible for a request to be billed again after its outcome was lost.
+
+Execution settings are separate from inference fingerprints. The append-only execution log beside the database records a session ID, configured concurrency, inference fingerprint, and UTC dispatch and completion timestamps. SQLite retains request bodies, responses, and authoritative attempt status. A crash between a SQLite commit and a log write can leave telemetry incomplete. Sessions that resume at a different limit remain distinguishable. Historical records retain their existing evidence and fingerprints.
+
+| Measurement | Boundaries |
+| --- | --- |
+| Session wall time | Runner entry through worker and client teardown and final status reads |
+| Initialization and finalization | Runner entry to queue readiness, and scheduler exit to the final measurement |
+| HTTP latency | From handing the request to HTTPX until its response body or transport error returns |
+| Queueing time | From initial eligibility or a retry deadline to entering HTTPX |
+| Article processing time | First dispatch in the session through committing the terminal outcome, including backoff and retries |
+| Article end-to-end time | Initial queue readiness through committing the terminal outcome |
+| Maximum and mean in flight | Overlap of measured HTTP intervals, and their summed duration divided by session wall time |
+| Throughput | Accepted successes or measured requests in the session divided by session wall time |
+
+Elapsed durations use monotonic clocks. The session log counts completed attempts, retries, 429s, transport timeouts, and HTTP timeout responses separately. Cache headers and provider usage are recorded when available. The report leaves session-wide HTTP overlap and request throughput unavailable if an attempt lacks HTTP timing. Article durations describe the current session even when an article had earlier attempts.
+
+### Concurrency study
+
+Increment 7C compared concurrency levels 1, 2, 4, 8, and 16 using the frozen E02-D2 and E03-MAYBE-D2 requests. Seed `20261207` determines the order within each of three blocks. Each block contains one run per configuration and level, and the runs execute sequentially. The manifest binds article ordinal and request bytes. An exhausted transient retry budget or 429s on three distinct articles stops admission and preserves saved evidence.
+
+Concurrency 1 on the same runner supplies the contemporary baseline. Cross-level comparisons pair articles within the same block and average over articles. Increment 7A supplies a separate historical reference compared using pairwise agreement because the repetition counts differ. Three-way screening agreement uses the actual zero-cutoff policy. A binary tie can therefore change screening agreement while leaving the native category unchanged. Build changes are identified in the exports. Within-level stability and effectiveness keep builds separate. Effectiveness is computed independently per repetition at the prespecified grid and frozen cutoffs.
+
+Wall-time speedup uses the ratio of median run durations. HTTP percentiles use linear interpolation, and the scalability table summarizes those run-level percentiles. The recommendation uses the smallest level reaching 90% of the highest median accepted throughput among levels with three complete, single-session, expected-build runs with complete timing evidence and zero reported 429s or response-cache hits. Both configurations met this rule at concurrency 2. The application default remains 1. Runs of 30 articles characterize short-batch performance, and the highest observed overlap fell below the largest configured ceilings. The projections assume unchanged throughput and cost and leave sustained benchmark performance open.

@@ -3,8 +3,11 @@
 import json
 import os
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
 from time import perf_counter
 
 import httpx
@@ -21,6 +24,14 @@ CACHE_HEADERS = ("x-openrouter-cache-status", "x-openrouter-cache-age", "x-openr
                  "x-openrouter-cache-source-id", "cf-cache-status", "x-cache")
 
 
+@dataclass(frozen=True)
+class RequestTiming:
+    started: float
+    ended: float
+    started_utc: str
+    ended_utc: str
+
+
 @dataclass
 class Exchange:
     response_json: bytes = b"null\n"
@@ -31,6 +42,9 @@ class Exchange:
     error: str | None = None
     retryable: bool = False
     cache_headers: dict[str, str] = field(default_factory=dict)
+    timing: RequestTiming | None = None
+    retry_after_seconds: float | None = None
+    timed_out: bool = False
 
 
 def read_api_key() -> str:
@@ -86,42 +100,68 @@ def _reject_constant(value: str) -> None:
     raise ValueError("nonstandard JSON number")
 
 
+def retry_after_seconds(value: str | None, *, now: datetime | None = None) -> float | None:
+    if value is None:
+        return None
+    value = value.strip()
+    try:
+        if re.fullmatch(r"[0-9]+", value):
+            return float(int(value))
+        deadline = parsedate_to_datetime(value)
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
+        return max(0.0, (deadline - (now or datetime.now(timezone.utc))).total_seconds())
+    except (OverflowError, ValueError, TypeError):
+        return None
+
+
+def connection_pool(timeout: float, transport: httpx.MockTransport | None, *, size: int | None = None) -> httpx.Client:
+    options = {} if transport is None else {"transport": transport, "trust_env": False}
+    if size is not None:
+        options["limits"] = httpx.Limits(max_connections=size, max_keepalive_connections=size)
+    return httpx.Client(follow_redirects=False, timeout=timeout, **options)
+
+
 def submit(request_json: bytes, *, model: str, timeout: float, api_key: str = "",
-           transport: httpx.MockTransport | None = None) -> Exchange:
+           transport: httpx.MockTransport | None = None, connection: httpx.Client | None = None) -> Exchange:
     if not VERSIONED_MODEL.fullmatch(model):
         return Exchange(error="The OpenRouter request must use a versioned Jev model.")
     headers = {"Content-Type": "application/json"}
-    options = {}
     if transport is None:
         if error := credential_error(api_key):
             return Exchange(error=error)
         headers["Authorization"] = f"Bearer {api_key}"
-    else:
-        options.update(transport=transport, trust_env=False)
 
-    with httpx.Client(follow_redirects=False, timeout=timeout, **options) as client:
+    exchange = Exchange()
+    with (connection_pool(timeout, transport) if connection is None else nullcontext(connection)) as client:
+        request = client.build_request("POST", ENDPOINT, headers=headers, content=request_json, timeout=timeout)
+        # Reusing a socket must not propagate response cookies to another article.
+        request.headers.pop("cookie", None)
+        started_utc = datetime.now(timezone.utc).isoformat()
         started = perf_counter()
         try:
-            response = client.post(
-                ENDPOINT,
-                headers=headers,
-                content=request_json,
-            )
+            response = client.send(request)
         except httpx.TimeoutException:
-            return Exchange(latency_ms=(perf_counter() - started) * 1000,
-                            error="OpenRouter request timed out.", retryable=True)
+            exchange.error = "OpenRouter request timed out."
+            exchange.retryable = exchange.timed_out = True
         except httpx.RequestError as exc:
-            return Exchange(latency_ms=(perf_counter() - started) * 1000,
-                            error=f"OpenRouter request failed ({type(exc).__name__}).",
-                            retryable=isinstance(exc, (httpx.NetworkError, httpx.RemoteProtocolError)))
-        latency_ms = (perf_counter() - started) * 1000
+            exchange.error = f"OpenRouter request failed ({type(exc).__name__})."
+            exchange.retryable = isinstance(exc, (httpx.NetworkError, httpx.RemoteProtocolError))
+        ended = perf_counter()
+        exchange.timing = RequestTiming(started, ended, started_utc, datetime.now(timezone.utc).isoformat())
+        exchange.latency_ms = (ended - started) * 1000
+    if exchange.error:
+        return exchange
 
     raw = _without_credentials(response.content, api_key) if api_key.isascii() and api_key else response.content
     cache_headers = {name: response.headers[name] for name in CACHE_HEADERS if name in response.headers}
     if api_key:
         cache_headers = {name: value.replace(api_key, "[REDACTED]") for name, value in cache_headers.items()}
-    exchange = Exchange(response_json=raw, http_status=response.status_code, latency_ms=latency_ms,
-                        cache_headers=cache_headers)
+    exchange.response_json = raw
+    exchange.http_status = response.status_code
+    exchange.cache_headers = cache_headers
+    if exchange.http_status == 429:
+        exchange.retry_after_seconds = retry_after_seconds(response.headers.get("retry-after"))
     try:
         body = json.loads(raw.decode("utf-8-sig"), parse_float=Decimal,
                           parse_constant=_reject_constant, object_pairs_hook=_unique_fields)

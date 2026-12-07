@@ -80,7 +80,16 @@ For authorized live smoke tests, set the key with $env:OPENROUTER_API_KEY = Read
 & $python -m jev_screening export --name E01 --name E02 --output results/trustse-cot-paired.csv
 ~~~
 
-The runner processes one request at a time and commits each completed attempt. Resume keeps accepted successes and retries transient failures within the saved budget. Give an intentional repeat a new experiment name. Authentication, permission, and payment errors stop the run. An interrupted in-flight request can have been billed before its response was saved.
+`run` and `resume` accept `--concurrency` as a positive integer and default to 1. The coordinator commits each attempt before dispatch and each response as it arrives. Workers share one HTTPX connection pool for the execution session. The runner refills free slots as they open, and the export follows sample order.
+
+~~~powershell
+& $python -m jev_screening run --name M04 --dataset TRUSTSE --prompt COT --sample $sample --primitive choice --mock --concurrency 4
+& $python -m jev_screening resume --name M04 --concurrency 2
+~~~
+
+Resume keeps accepted successes and respects each article's retry budget. Rate-limit retries wait for the greater of exponential backoff and any valid `Retry-After`. During Ctrl+C or a terminal authentication, permission, or payment error, the runner stops admitting requests and saves results from dispatched workers. A request whose response was never saved may have been billed before a later retry. Give an intentional repeat a new experiment name.
+
+Each execution session appends measurements to `<database filename>.jev-execution.jsonl` beside the database. The log records the configured concurrency, article order, timing, observed in-flight peak, failures, usage, and attempt provenance. Changing concurrency on resume creates a separate session record and leaves the inference fingerprint intact. [Architecture and timing definitions](docs/design-decisions.md#bounded-concurrent-execution).
 
 The prediction export includes the backend, selected attempt, attempt count, status, and local human screening label. For four-way Choice the execution CSV leaves the binary decision field blank and records the native choice and all four probabilities. Obtain screening decisions from the evaluator. Export MockJev and OpenRouter experiments separately. Raw request and response evidence stays in SQLite for experiments and in JSON for single-article runs. Keep data, credentials, and results out of Git.
 
@@ -202,6 +211,30 @@ $stability = 'results/evaluation/trustse-cot-openrouter-7a'
 ~~~
 
 To reproduce offline exports in a fresh directory, copy `repetition-manifest.json` and `execution.jsonl` there and run `report` and `plot` against the same SQLite snapshot. The manifest carries membership, order, per-request hashes, and historical provenance. `execution.jsonl` records run times and available cache response headers by attempt. The report includes the existing threshold grid and the two frozen D1 cutoffs. [Measures and limitations](docs/design-decisions.md#repeated-inference-measures).
+
+## Concurrency evaluation
+
+The Increment 7B offline integration checks concurrency levels 1, 2, 4, 8, and 16 using synthetic records and controlled MockJev responses. Its scenarios exercise slot refill with a slow request, timeouts, rate limits, partial failures, and interruption. To preserve the synthetic run evidence, choose a fresh output directory.
+
+~~~powershell
+$mockCheck = 'results/mock-concurrency-check'
+if (Test-Path -LiteralPath $mockCheck) { throw 'Choose a fresh output path.' }
+New-Item -ItemType Directory -Path $mockCheck | Out-Null
+& $python -m pytest -q tests/test_concurrent_execution.py --basetemp "$mockCheck/fixtures" --junitxml "$mockCheck/integration-tests.xml"
+~~~
+
+Increment 7C compares levels 1, 2, 4, 8, and 16 on the same 30 D2 articles in three seeded, randomized blocks. Concurrency 1 on the 7B runner supplies the contemporary baseline. Increment 7A supplies a separate historical reference. The observed short-batch results support using `--concurrency 2` for these two configurations. [Execution study design](docs/design-decisions.md#concurrency-study).
+
+~~~powershell
+$scalability = 'results/evaluation/trustse-cot-openrouter-7c'
+& $python -m scripts.concurrency_trustse plan --output $scalability --seed 20261207
+# Live execution requires explicit authorization and OPENROUTER_API_KEY in the environment.
+& $python -m scripts.concurrency_trustse run --output $scalability
+& $python -m scripts.concurrency_trustse report --output $scalability
+& $python -m scripts.concurrency_trustse plot --output $scalability  # optional matplotlib
+~~~
+
+For offline reproduction, copy `concurrency-manifest.json` and `execution-evidence.jsonl` to a fresh directory and use it for `report` and `plot` against the same SQLite snapshot. The reports include run and attempt timings, matched comparisons, independent evaluations, and conditional cost and time projections.
 
 ## Verify
 

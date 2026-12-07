@@ -219,7 +219,13 @@ def test_retries_transient_errors_and_keeps_failed_evidence(database, mock_openr
             return httpx.Response(400, json={"error": {"message": "invalid input"}})
         return httpx.Response(200, json=api_body({"type": "noul", "noul": 0.8}))
 
-    monkeypatch.setattr(experiments, "sleep", pauses.append)
+    original_delay = experiments._retry_delay
+
+    def retry_delay(attempt, outcome):
+        pauses.append(original_delay(attempt, outcome))
+        return 0
+
+    monkeypatch.setattr(experiments, "_retry_delay", retry_delay)
     mock_openrouter(handler)
     assert run(database) == 1
     assert count == 6 and pauses == [1, 2]
@@ -241,7 +247,7 @@ def test_retries_transient_errors_and_keeps_failed_evidence(database, mock_openr
 
 
 def test_retry_limit_is_persisted_across_resumption(database, mock_openrouter, monkeypatch):
-    monkeypatch.setattr(experiments, "sleep", lambda _: None)
+    monkeypatch.setattr(experiments, "_retry_delay", lambda *_: 0)
     mock_openrouter(lambda request: httpx.Response(503, json={"error": {"message": "service unavailable"}}))
     assert run(database, max_attempts="2") == 1
     assert command(database, "resume", "--name", "experiment") == 1

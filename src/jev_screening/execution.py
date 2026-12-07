@@ -5,6 +5,8 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 
+import httpx
+
 from . import client, screening
 from .mock_jev import MockJev
 from .schemas import ResponseError
@@ -32,6 +34,9 @@ class ScreeningSession:
         self.api_key = client.read_api_key()
         self.transport = MockJev() if mock else None
 
+    def connections(self, timeout: float, concurrency: int) -> httpx.Client:
+        return client.connection_pool(timeout, self.transport, size=concurrency)
+
     def require_credentials(self) -> None:
         if self.transport is None and (error := client.credential_error(self.api_key)):
             raise ValueError(error)
@@ -43,9 +48,9 @@ class ScreeningSession:
                 raise ValueError("Remove the OpenRouter API key from the screening inputs.")
 
     def submit(self, request: bytes, *, model: str, primitive: str, threshold: Decimal, timeout: float,
-               choice_options: int) -> Outcome:
+               choice_options: int, connection: httpx.Client | None = None) -> Outcome:
         exchange = client.submit(request, model=model, timeout=timeout, transport=self.transport,
-                                 api_key=self.api_key if self.transport is None else "")
+                                 api_key=self.api_key if self.transport is None else "", connection=connection)
         if exchange.error:
             return Outcome(exchange, None, exchange.error)
         try:
