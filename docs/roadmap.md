@@ -16,10 +16,11 @@
 | 8A | [Dataset alignment and comparative evaluation preparation](experiments/8a-alignment.md) (audit complete) |
 | 8B | [Finalize candidate Jev configurations on D1 and D2](experiments/8b-selection.md) (completed) |
 | 8C | [Freeze the two Jev exclusion policies using D1 and D2](experiments/8c-exclusion-policy.md) (completed offline) |
-| 9 | [Evaluate the frozen Jev policies on the 530-article curation corpus](../results/evaluation/8c-trustse-exclusion-policy/increment-9-execution-plan.md) and compare aggregate results with the two archived GPT-4-Turbo operating points |
-| 10 | Comparative evaluation across additional SLRs with verified historical baselines and reference provenance |
+| 9 | [Compare the frozen Jev policies with archived GPT-4-Turbo on the 530-article TRUSTSE curation cohort](experiments/9-trustse-comparison.md) (completed) |
+| 10A–10B | [Cross-SLR benchmark preparation and manual execution](experiments/10-cross-slr.md). TRUSTSE evidence reused. BEHAVE plans validated offline and ready for manual execution. |
+| 10C | Aggregate comparative evaluation after the researcher confirms manual execution is complete. |
 
-The remaining study focuses on whether Jev can save more screening work at equivalent or lower evidence loss. The approved operational TRUSTSE benchmark has 530 complete-text articles, including 109 INCLUDE and 421 EXCLUDE references. Curation provenance and identical class totals support aggregate comparison with the historical archive. Historical article identity remains unverified, and article-level paired comparisons are outside scope. Report frozen-policy performance separately from retrospective sweeps and disclose development overlap. BEHAVE remains the approved additional candidate for provenance work under Increment 10.
+The remaining study focuses on whether Jev can save more screening work at equivalent or lower evidence loss. TRUSTSE uses 530 complete-text articles, including 109 INCLUDE references. BEHAVE uses 584 from the original submitted corpus, including 144 INCLUDE references. BEHAVE historical gold totals remain unverified. The study uses aggregate comparisons. Report frozen-policy performance separately from retrospective sweeps and disclose development overlap.
 
 ## Completed implementation scope
 
@@ -36,4 +37,4 @@ The remaining study focuses on whether Jev can save more screening work at equiv
 - **Increment 7C** evaluates actual short-batch throughput and stability across five concurrency limits in three randomized TRUSTSE blocks. It records a heuristic concurrency recommendation and conditional benchmark projections.
 - **Increment 7D** profiles SQLite commit overhead, groups durable writes, and verifies the result on matched offline workloads and two randomized live blocks. The live study supports concurrency 8 for short TRUSTSE runs and leaves sustained provider capacity open.
 
-Live runs require explicit authorization. Increment 9 follows policy selection and freezing in 8C. Additional SLRs require their own provenance and comparability checks.
+Live runs require explicit authorization. Increment 9 evaluated the policies frozen in 8C. Additional SLRs require their own provenance and comparability checks.

@@ -9,7 +9,7 @@ import sqlite3
 from collections import Counter, deque
 from collections.abc import Callable, Iterable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from heapq import heappop, heappush
@@ -93,7 +93,7 @@ def article_bibtex(value: str | None) -> str | None:
 
 
 def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = False,
-            timing: dict | None = None) -> Plan:
+            timing: dict | None = None, register: bool = True) -> Plan:
     if not all(value.strip() for value in (config.name, config.dataset, config.sample, config.prompt)):
         raise ValueError("Experiment, dataset, sample, and prompt identifiers must contain text.")
     if not client.VERSIONED_MODEL.fullmatch(config.model) or config.primitive not in screening.PRIMITIVES:
@@ -107,7 +107,7 @@ def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = Fa
     if not math.isfinite(config.timeout) or config.timeout <= 0 or config.max_attempts < 1:
         raise ValueError("Timeout and maximum attempts must be positive.")
 
-    with store.transaction(db):
+    with store.transaction(db) if register else nullcontext():
         sample = store.sample_record(db, config.sample)
         if config.dataset.casefold() != sample["dataset"].casefold():
             raise ValueError(f"Sample {config.sample!r} belongs to {sample['dataset']!r}, not {config.dataset!r}.")
@@ -164,6 +164,8 @@ def prepare(db: sqlite3.Connection, config: Config, *, include_bibtex: bool = Fa
         saved = db.execute("SELECT input_sha256, prompt_key FROM jev_experiments WHERE experiment_id = ?",
                            (config.name,)).fetchone()
         if saved is None:
+            if not register:
+                raise ValueError(f"Experiment {config.name!r} was not registered in the benchmark plan.")
             if snapshot is None:
                 store.freeze_new_experiment_reference(db, sample, config.name, list(requests))
             db.execute("""INSERT INTO jev_experiments
@@ -443,9 +445,12 @@ def _schedule(db, plan: Plan, session: ScreeningSession, connection, pool: Threa
             pending = total - accepted - failed - len(active)
             speed = log.counts["accepted_predictions"] / elapsed
             reporting = perf_counter()
-            print(f"{config.name} | Articles {accepted + failed}/{total} complete | Successful {accepted} | Failed {failed} | "
+            remaining = total - accepted - failed
+            eta = f"{remaining / speed:.1f}s" if speed else "unavailable"
+            print(f"{config.dataset} / {config.name} | Articles {accepted + failed}/{total} complete | "
+                  f"Successful {accepted} | Failed {failed} | Remaining {remaining} | "
                   f"Pending {pending} | Outstanding {len(active)} | Retries {log.counts['retries']} | "
-                  f"Elapsed {elapsed:.1f}s | {speed:.2f} accepted/s", flush=True)
+                  f"Elapsed {elapsed:.1f}s | ETA {eta} | {speed:.2f} accepted/s", flush=True)
             log.operations["progress"] += perf_counter() - reporting
     return admission_stopped
 

@@ -208,6 +208,8 @@ Increment 8B compares the eight Jev configurations on D1, D2, and their pooled d
 
 Increment 8C evaluates exact exclusion-score boundaries on the saved E02 and E07 predictions, checks transfer between D1 and D2, and freezes the two policies before benchmark execution. [Offline policy analysis and manifest](docs/experiments/8c-exclusion-policy.md)
 
+Increment 10 reuses the completed TRUSTSE benchmark and prepares manual execution of the frozen policies on BEHAVE. [Dataset audit and Windows PowerShell commands](docs/experiments/10-cross-slr.md)
+
 ## Reproduce the D2 stability experiments
 
 Increment 7A uses five new sequential repetitions each of E02-D2 and E03-MAYBE-D2. `plan` verifies the frozen 5C evidence and fingerprints the ten runs against their parents' exact payloads and article order. Each repetition has its own ID and attempt budget. With live authorization and the key set in `OPENROUTER_API_KEY`, `run` resumes unfinished repetitions and skips accepted successes. The original runs serve as a separate historical reference.

@@ -131,3 +131,7 @@ See the [experimental protocol](experimental-protocol.md#repeated-inference-meas
 ### Concurrency study
 
 See the [experimental protocol](experimental-protocol.md#concurrency-study).
+
+## Cross-SLR aggregate alignment
+
+The study uses the original 584 complete-text BEHAVE curation records, with 144 INCLUDE and 440 EXCLUDE references. The archive corroborates the size and definite confusion counts of both historical GPT-4-Turbo points. Observed historical metrics leave the UK class split and dependent measures unavailable. A separately labeled analysis shows what those metrics would be if the historical class totals matched curation. The existing TRUSTSE evidence enters the aggregate analysis without repeat inference. The runner validates the archived policies, ordered native definitions, reference snapshot, and exact request hashes before execution. [Increment 10 protocol](experiments/10-cross-slr.md)

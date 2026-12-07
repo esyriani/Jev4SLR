@@ -1,0 +1,5 @@
+BEHAVE protocol source
+
+The primary source is Binamungu and Maro's Behaviour Driven Development: A Systematic Mapping Study, DOI 10.1016/j.jss.2023.111749, sections 2.1–2.3. The original curation repository's SR_metadata.xlsx, Behave worksheet, records the BDD definition, eight research questions, and the inclusion and exclusion criteria. The primary study identifies duplicate and non-English records in its first screening stage. It covers publications from 2006 to 2021 and sometimes used full text for eligibility.
+
+The two adaptations use the review protocol and the E02 and E07 task formulations from TRUSTSE. The historical GPT-4-Turbo request wording remains unverified. The public SRBench BEHAVE random-baseline example uses fewer criteria and is a separate protocol.

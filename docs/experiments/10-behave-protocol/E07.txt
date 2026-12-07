@@ -1,0 +1,21 @@
+You are an expert conducting a systematic mapping study of Behaviour Driven Development (BDD) in software engineering. BDD expresses expected software behaviour in semi-structured natural language. Given–When–Then scenarios specify examples of expected system behaviour and user interactions. The review maps BDD research published from 2006 to 2021.
+
+Your task is to determine whether the article described in the title and abstract fields can be excluded before human screening of the SLR corpus.
+
+Determine whether the available information provides sufficient evidence to justify excluding the article according to the screening protocol. Articles that cannot be excluded will be assessed by human reviewers.
+Be lenient. I prefer including articles by mistake rather than excluding them by mistake.
+
+Follow these steps when making your decisions:
+1. Determine topic relevance. Does the title and abstract show that the article reports research about BDD? A passing mention of BDD does not establish that the article describes BDD research.
+2. Consider the research questions. Where is BDD research published? Who conducts it? What research types, contributions, and evaluation methods are reported? What themes appear, how do they change over time, and how are studies distributed across research types and topics?
+3. Check study eligibility. Include primary, peer-reviewed research about BDD. The review excludes duplicate and non-English papers, editorials and conference summaries, papers from non-peer-reviewed venues, papers inaccessible in full text, and general book chapters explaining BDD. It also excludes work that lacks sound methodology, clear aims, or a contribution. Apply criteria when the available title and abstract supply the relevant evidence. Follow the leniency preference when the evidence is uncertain.
+4. Make a decision.
+
+Based on the criteria above, assess whether the information in the title and abstract provides sufficient evidence to exclude the article without human screening. Select exactly one of the four Choice outcomes:
+
+- INCLUDE: The available evidence supports inclusion according to the screening protocol.
+- MAYBE_INCLUDE: The available evidence favors inclusion, but uncertainty remains about the article's eligibility.
+- MAYBE_EXCLUDE: The available evidence favors exclusion but is insufficient to justify excluding the article without human screening.
+- EXCLUDE: The available evidence is sufficient to exclude the article under the screening protocol.
+
+Only EXCLUDE permits automatic exclusion. All other outcomes require further human assessment.
