@@ -7,10 +7,11 @@
 | 5B | Thematic relevance clarification (completed) |
 | 5C | Preliminary validation (completed) |
 | 6A | Exclusion-oriented single-turn formulation (completed) |
-| 6B | COT versus SELECTION ([awaiting historical TRUSTSE prompt](prompt-strategy-audit.md)) |
+| 6B | COT versus SELECTION (temporarily suspended pending the [historical TRUSTSE prompt](prompt-strategy-audit.md)) |
 | 6C | Generalization to two additional SLRs |
 | 6D | Further single-turn prompt refinement, if justified |
-| 7 | Stability, concurrency, and execution efficiency |
+| 7A | Decision, confidence, and prefiltering stability (brought forward and completed) |
+| 7B | Concurrency and execution efficiency |
 | 8 | Confidence calibration and prefiltering policies |
 | 9 | Benchmark preparation |
 
@@ -24,5 +25,6 @@
 - **Increment 5B** varies thematic relevance in two matched prompt pairs on the fixed TRUSTSE sample. Controlled prompt comparisons verify the stored request difference and compare screening effectiveness offline.
 - **Increment 5C** validates four frozen Choice configurations on a disjoint TRUSTSE sample. Thresholds are selected from D1 before D2 inference, and reports distinguish preliminary validation from pooled development and validation evidence.
 - **Increment 6A** tests an exclusion-oriented formulation against the original binary and four-way COT configurations. D1 and D2 both inform the development analysis. Exact observed tradeoffs compare Work Saved with evidence loss.
+- **Increment 7A** measures native, probability, confidence, and operational stability over five repeated requests per article and configuration on D2. The original executions provide a separate temporal reference.
 
 Live runs require explicit authorization. The full benchmark across the available SLRs follows the prototype as a separate empirical phase.

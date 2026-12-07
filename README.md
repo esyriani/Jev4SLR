@@ -187,7 +187,21 @@ To reproduce the offline exports from completed runs, copy `configuration-manife
 
 ## COT versus SELECTION
 
-Increment 6B requires the exact TRUSTSE SELECTION prompt from the historical GPT-4 study. The [prompt strategy audit](docs/prompt-strategy-audit.md) records the source search, the verified COT comparators, and the experiment preparation sequence. The historical outcome CSV gives the strategy identifier and outcomes only.
+Increment 6B is temporarily suspended pending the exact TRUSTSE SELECTION prompt from the historical GPT-4 study. The [prompt strategy audit](docs/prompt-strategy-audit.md) records the source search and verified COT comparators.
+
+## Reproduce the D2 stability experiments
+
+Increment 7A uses five new sequential repetitions each of E02-D2 and E03-MAYBE-D2. `plan` verifies the frozen 5C evidence and fingerprints the ten runs against their parents' exact payloads and article order. Each repetition has its own ID and attempt budget. With live authorization and the key set in `OPENROUTER_API_KEY`, `run` resumes unfinished repetitions and skips accepted successes. The original runs serve as a separate historical reference.
+
+~~~powershell
+$stability = 'results/evaluation/trustse-cot-openrouter-7a'
+& $python -m scripts.repeat_trustse plan --output $stability
+& $python -m scripts.repeat_trustse run --output $stability
+& $python -m scripts.repeat_trustse report --output $stability
+& $python -m scripts.repeat_trustse plot --output $stability  # optional matplotlib
+~~~
+
+To reproduce offline exports in a fresh directory, copy `repetition-manifest.json` and `execution.jsonl` there and run `report` and `plot` against the same SQLite snapshot. The manifest carries membership, order, per-request hashes, and historical provenance. `execution.jsonl` records run times and available cache response headers by attempt. The report includes the existing threshold grid and the two frozen D1 cutoffs. [Measures and limitations](docs/design-decisions.md#repeated-inference-measures).
 
 ## Verify
 

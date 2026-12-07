@@ -6,7 +6,7 @@ import math
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
@@ -239,7 +239,8 @@ def _can_attempt(previous: sqlite3.Row | None, limit: int) -> bool:
                                  (previous["status"] == "error" and bool(previous["retryable"]))))
 
 
-def execute(db: sqlite3.Connection, database: Path, config: Config, *, include_bibtex: bool = False) -> int:
+def execute(db: sqlite3.Connection, database: Path, config: Config, *, include_bibtex: bool = False,
+            on_attempt: Callable[[str, int, Outcome], None] | None = None) -> int:
     started = perf_counter()
     with execution_lock(database):
         plan = prepare(db, config, include_bibtex=include_bibtex)
@@ -265,6 +266,8 @@ def execute(db: sqlite3.Connection, database: Path, config: Config, *, include_b
                                          threshold=config.threshold, timeout=config.timeout,
                                          choice_options=config.choice_options)
                 _finish_attempt(db, config.name, article, attempt, outcome)
+                if on_attempt is not None:
+                    on_attempt(article, attempt, outcome)
                 print_status(db, config, elapsed=perf_counter() - started)
                 if outcome.exchange.http_status in (401, 402, 403):
                     print(f"Stopped after {outcome.error} Remaining articles can be resumed.")

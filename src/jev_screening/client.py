@@ -17,6 +17,8 @@ DEFAULT_TIMEOUT = 30.0
 VERSIONED_MODEL = re.compile(r"typesafe/jev-[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9]{8})?")
 JSON_STRING = re.compile(rb'"(?:\\.|[^"\\])*"')
 API_KEY_VARIABLE = "OPENROUTER_API_KEY"
+CACHE_HEADERS = ("x-openrouter-cache-status", "x-openrouter-cache-age", "x-openrouter-cache-ttl",
+                 "x-openrouter-cache-source-id", "cf-cache-status", "x-cache")
 
 
 @dataclass
@@ -28,6 +30,7 @@ class Exchange:
     answers: dict = field(default_factory=dict)
     error: str | None = None
     retryable: bool = False
+    cache_headers: dict[str, str] = field(default_factory=dict)
 
 
 def read_api_key() -> str:
@@ -114,7 +117,11 @@ def submit(request_json: bytes, *, model: str, timeout: float, api_key: str = ""
         latency_ms = (perf_counter() - started) * 1000
 
     raw = _without_credentials(response.content, api_key) if api_key.isascii() and api_key else response.content
-    exchange = Exchange(response_json=raw, http_status=response.status_code, latency_ms=latency_ms)
+    cache_headers = {name: response.headers[name] for name in CACHE_HEADERS if name in response.headers}
+    if api_key:
+        cache_headers = {name: value.replace(api_key, "[REDACTED]") for name, value in cache_headers.items()}
+    exchange = Exchange(response_json=raw, http_status=response.status_code, latency_ms=latency_ms,
+                        cache_headers=cache_headers)
     try:
         body = json.loads(raw.decode("utf-8-sig"), parse_float=Decimal,
                           parse_constant=_reject_constant, object_pairs_hook=_unique_fields)
