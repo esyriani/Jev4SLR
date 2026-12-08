@@ -12,3 +12,16 @@ The SQLite research tables and the Jev schema coexist. The schema is applied onl
 Versioned reference snapshots live in the existing sample metadata and bind experiments to the original labels and article content. Offline reevaluation checks identity and content compatibility before joining another snapshot. Structured screening protocols use content-addressed JSON archives adjacent to SQLite. The `study_provenance`, `repeated_inference`, `concurrency_study`, `screening_analysis`, `operating_points`, and `repetition_reports` modules provide reusable study procedures. Dataset scripts retain their study configurations and report layouts.
 
 The configured concurrency bounds the combined number of submitted, executing, and completed but uncommitted attempts. Workers perform the HTTP exchange and validate the response. The coordinator takes the first available completion and collects other finished futures without waiting for them. A failed write rolls back its transaction. Resume skips accepted records and recovers durable running attempts within their individual budgets. The execution log measures worker scheduling, HTTP overlap, coordinator waiting, and SQLite operation and commit times separately.
+
+## Run a local dataset experiment
+
+Use an existing PromptSR-compatible SQLite snapshot. In these examples, replace `REVIEW` with the dataset name and supply the two prompt files. The sampler initializes Jev tables and stores the ordered sample. Use fresh identifiers and output paths when repeating the example.
+
+~~~powershell
+python -m scripts.sample_articles --input data/local.sqlite --dataset REVIEW --stratify-by screening --size 20 --seed 42 --require-complete-text --sample-id demo-sample --output results/demo-sample.csv
+python -m jev_screening register-prompt --database data/local.sqlite --dataset REVIEW --prompt COT --original data/review-original.txt --protocol data/review-adapted.txt
+python -m jev_screening run --database data/local.sqlite --name demo-experiment --dataset REVIEW --prompt COT --sample demo-sample --primitive choice --choice-options 4 --mock
+python -m jev_screening evaluate --database data/local.sqlite --experiment demo-experiment --output results/demo-evaluation
+~~~
+
+Use `status` and `resume` with the same experiment name and database if execution stops. Study scripts that generate figures use the optional `analysis` installation extra. [Public benchmark](../benchmark/README.md)

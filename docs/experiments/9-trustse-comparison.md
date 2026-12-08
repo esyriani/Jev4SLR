@@ -27,10 +27,10 @@ The `plan` phase checks the complete curation, score definitions, policy digest,
 
 ## Outputs
 
-- [Completion report](../../results/evaluation/9-trustse-comparison/completion-report.md)
-- [Frozen comparison and all metrics](../../results/evaluation/9-trustse-comparison/frozen-policy-effectiveness.csv)
-- [Retrospective curves](../../results/evaluation/9-trustse-comparison/retrospective-tradeoffs.png)
-- [Matched evidence-loss budgets](../../results/evaluation/9-trustse-comparison/matched-fn-budgets.csv)
-- [Minimum evidence loss at matched Work Saved](../../results/evaluation/9-trustse-comparison/matched-work-saved.csv)
-- [Supplementary frozen metrics](../../results/evaluation/9-trustse-comparison/supplementary-unseen-effectiveness.csv)
-- [Execution telemetry and cost](../../results/evaluation/9-trustse-comparison/execution-summary.csv)
+- Completion report (`results/evaluation/9-trustse-comparison/completion-report.md`)
+- Frozen comparison and all metrics (`results/evaluation/9-trustse-comparison/frozen-policy-effectiveness.csv`)
+- Retrospective curves (`results/evaluation/9-trustse-comparison/retrospective-tradeoffs.png`)
+- Matched evidence-loss budgets (`results/evaluation/9-trustse-comparison/matched-fn-budgets.csv`)
+- Minimum evidence loss at matched Work Saved (`results/evaluation/9-trustse-comparison/matched-work-saved.csv`)
+- Supplementary frozen metrics (`results/evaluation/9-trustse-comparison/supplementary-unseen-effectiveness.csv`)
+- Execution telemetry and cost (`results/evaluation/9-trustse-comparison/execution-summary.csv`)

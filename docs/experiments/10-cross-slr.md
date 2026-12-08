@@ -1,12 +1,12 @@
 # Increment 10 · Cross-SLR benchmark
 
-The aggregate benchmark reuses the completed Increment 9 TRUSTSE runs. The researcher manually executed the two runs on the original submitted BEHAVE curation cohort. Phase 10C verified accepted evidence and used both datasets in the offline analysis. [Completion report](../../results/evaluation/10-cross-slr/analysis/completion-report.md)
+The aggregate benchmark reuses the completed Increment 9 TRUSTSE runs. The researcher manually executed the two runs on the original submitted BEHAVE curation cohort. Phase 10C verified accepted evidence and used both datasets in the offline analysis. Completion report (`results/evaluation/10-cross-slr/analysis/completion-report.md`)
 
 The completed [cross-SLR extension](10-transfer-extension.md) evaluates ESM_2, TESTNN and DTCPS using the same frozen policies.
 
 ## Dataset inventory
 
-The [inventory CSV](../../results/evaluation/10-cross-slr/dataset-inventory.csv) covers all 32 local reviews plus the historical-only SMELLREPROD cohort. It records counts, prevalence, text completeness, strict label eligibility, original submission evidence where available, both historical cohort sizes, prompt sources, and dispositions. Twelve local review families have both historical outcomes after accounting for naming and stage differences. The other 20 lack those baseline points.
+The inventory CSV (`results/evaluation/10-cross-slr/dataset-inventory.csv`) covers all 32 local reviews plus the historical-only SMELLREPROD cohort. It records counts, prevalence, text completeness, strict label eligibility, original submission evidence where available, both historical cohort sizes, prompt sources, and dispositions. Twelve local review families have both historical outcomes after accounting for naming and stage differences. The other 20 lack those baseline points.
 
 | Review | Local rows / eligible | Historical rows per prompt | Original submitted rows / eligible | Disposition |
 | --- | ---: | ---: | ---: | --- |
@@ -28,7 +28,7 @@ The historical archive names ESM_2 as ESM2 and uses GAMESEFINAL for a later Game
 
 The BEHAVE [curation overview](https://github.com/geodes-sms/IFT3150-ProjetCurationMetadonnees/blob/2d7da508fe1a40de23af2c2eb2cda3d79318d7e3/Datasets/_Datasets%20Sent/Datasets_overview.xlsx) traces 590 submitted records to 601 author citations. Six submitted records lack a title or abstract under the established eligibility rule. Distinct original record keys remain distinct. The [curation script](https://github.com/geodes-sms/IFT3150-ProjetCurationMetadonnees/blob/2d7da508fe1a40de23af2c2eb2cda3d79318d7e3/Scripts/datasets/Behave.py) assigns both reference columns from exact title membership in the authors' final database-search selection. Some decisions used full-text evidence, according to the [primary review](https://arxiv.org/abs/2305.05567). The regenerated plans use that documented source and preserve its stored labels.
 
-The user-supplied historical CSV is byte-identical to the project archive. The historical BEHAVE COT and SELECTION points both contain 584 outcomes. The GPT-4-Turbo workbook independently corroborates the definite counts in `SIMPLESELECTCOT!A56:U57`. The historical runs' exact request text and gold class totals remain unverified. The same-size curation submission provides evidence for an operational aggregate benchmark. The comparison is unpaired, with one inconsistency between the two historical prompts' definite gold indications. The [baseline CSV](../../results/evaluation/10-cross-slr/BEHAVE/historical-aggregate-metrics.csv) gives observed metrics and separately identifies estimates conditional on the curation class totals. Unavailable observed UK splits and dependent metrics are blank. No individual historical labels are inferred.
+The user-supplied historical CSV is byte-identical to the project archive. The historical BEHAVE COT and SELECTION points both contain 584 outcomes. The GPT-4-Turbo workbook independently corroborates the definite counts in `SIMPLESELECTCOT!A56:U57`. The historical runs' exact request text and gold class totals remain unverified. The same-size curation submission provides evidence for an operational aggregate benchmark. The comparison is unpaired, with one inconsistency between the two historical prompts' definite gold indications. The baseline CSV (`results/evaluation/10-cross-slr/BEHAVE/historical-aggregate-metrics.csv`) gives observed metrics and separately identifies estimates conditional on the curation class totals. Unavailable observed UK splits and dependent metrics are blank. No individual historical labels are inferred.
 
 ## Frozen configurations and estimates
 
@@ -49,14 +49,13 @@ The runner requests `typesafe/jev-1.14` and expects returned build `typesafe/jev
 | **New execution total** | **Estimate** | **1,168** | **61.20 s** | **1,063,626** | **59,289** | **0.045021** |
 | Full benchmark, including TRUSTSE evidence | Measured plus estimate | 2,228 | 116.83 s | 2,198,704 | 113,096 | 0.092694 |
 
-The estimate scales the measured per-configuration runtime and output tokens by request count. It adjusts input tokens by the ratio of serialized request bytes and projects cost from measured blended token cost. API conditions, retries, model tokenization, and storage can affect the total. [Execution estimates](../../results/evaluation/10-cross-slr/BEHAVE/estimates.csv)
+The estimate scales the measured per-configuration runtime and output tokens by request count. It adjusts input tokens by the ratio of serialized request bytes and projects cost from measured blended token cost. API conditions, retries, model tokenization, and storage can affect the total. Execution estimates (`results/evaluation/10-cross-slr/BEHAVE/estimates.csv`)
 
 ## Manual execution on Windows
 
 Run these commands from PowerShell. The private plans already exist. Use an existing virtual environment, or initialize it with `py -3 -m venv .venv` and `& .\.venv\Scripts\python.exe -m pip install -e '.[test]'`.
 
 ~~~powershell
-Set-Location 'D:\Documents\UdM\sms\dev\scripts\Jev4SLR'
 $Python = '.\.venv\Scripts\python.exe'
 & $Python -m scripts.cross_slr_benchmark validate
 & $Python -m scripts.cross_slr_benchmark status
@@ -106,7 +105,7 @@ Completion means `584/584` accepted for each BEHAVE configuration and `530/530` 
 
 ## Offline verification and handoff
 
-The runner reconstructs and verifies all 2,228 frozen payloads and checks both reference snapshots. The dedicated MockJev workflow uses `results/evaluation/10-cross-slr-mock/` with distinct execution identities. An interrupted synthetic run exercises bounded draining and resume, and a build-change test verifies the dispatch stop. The complete test suite uses MockJev and mock HTTP. [Mock execution summary](../../results/evaluation/10-cross-slr-mock/mock-summary.csv) · [Test evidence](../../results/evaluation/10-cross-slr/automated-tests-handoff.xml)
+The runner reconstructs and verifies all 2,228 frozen payloads and checks both reference snapshots. The dedicated MockJev workflow uses `results/evaluation/10-cross-slr-mock/` with distinct execution identities. An interrupted synthetic run exercises bounded draining and resume, and a build-change test verifies the dispatch stop. The complete test suite uses MockJev and mock HTTP. Mock execution summary (`results/evaluation/10-cross-slr-mock/mock-summary.csv`) · Test evidence (`results/evaluation/10-cross-slr/automated-tests-handoff.xml`)
 
 To rebuild for independent verification, use new output locations. For the full inventory, supply the `Datasets/_Datasets Sent` directory from the [pinned curation commit](https://github.com/geodes-sms/IFT3150-ProjetCurationMetadonnees/tree/2d7da508fe1a40de23af2c2eb2cda3d79318d7e3/Datasets).
 
@@ -124,4 +123,4 @@ Run from the repository root with Matplotlib installed. The completed benchmark 
 & $Python -m scripts.analyze_cross_slr --output 'results/evaluation/10-analysis-replay' --test-results 'results/evaluation/10-cross-slr/automated-tests-analysis.xml'
 ~~~
 
-The analyzer opens both databases read-only, validates plan and cohort hashes, and checks each accepted response against persisted native values and execution telemetry. It applies the frozen gates and enumerates the same scores at exact observed boundaries for the retrospective analysis. The historical comparison uses archived per-review counts. BEHAVE class-split-dependent historical measures remain unavailable in the main tables. The plotted ranges reflect the possible UK splits. The conditional points use BEHAVE's curation totals. Aggregate tables report pooled and review-level statistics with and without TRUSTSE. Figures are available as SVG and PNG. [Comparison report](../../results/evaluation/10-cross-slr/analysis/completion-report.md) · [Output fingerprints](../../results/evaluation/10-cross-slr/analysis/artifact-sha256.json)
+The analyzer opens both databases read-only, validates plan and cohort hashes, and checks each accepted response against persisted native values and execution telemetry. It applies the frozen gates and enumerates the same scores at exact observed boundaries for the retrospective analysis. The historical comparison uses archived per-review counts. BEHAVE class-split-dependent historical measures remain unavailable in the main tables. The plotted ranges reflect the possible UK splits. The conditional points use BEHAVE's curation totals. Aggregate tables report pooled and review-level statistics with and without TRUSTSE. Figures are available as SVG and PNG. Comparison report (`results/evaluation/10-cross-slr/analysis/completion-report.md`) · Output fingerprints (`results/evaluation/10-cross-slr/analysis/artifact-sha256.json`)

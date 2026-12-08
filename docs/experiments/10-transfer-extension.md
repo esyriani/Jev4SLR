@@ -12,7 +12,7 @@ The six prepared experiments reuse the frozen E02 binary Choice gate (definite E
 
 Auditing the original submitted records against the author workbooks corroborated 107 ESM_2, 162 TESTNN, and 391 DTCPS labels by title or DOI. Seven ESM_2, 12 TESTNN, and 10 DTCPS records lacked a match under the audit rules. One TESTNN snowballing record has a conflicting source indication. The plans preserve the submitted labels and record these limits. Source workbooks, curation code and audit fingerprints are archived under `data/reference/cross-slr-extension/`. [Pinned submission and curation workbooks](https://github.com/geodes-sms/IFT3150-ProjetCurationMetadonnees/tree/2d7da508fe1a40de23af2c2eb2cda3d79318d7e3/Datasets)
 
-The historical outcome export has 114, 175, and 401 records per prompt for ESM2, TESTNN and DTCPS respectively. The definite confusion counts for all six historical runs agree with their corresponding aggregate rows in the GPT-4-Turbo workbook. The plans retain each baseline's observed TP, TN, FP, FN and UK counts. Historical UK class splits remain unverified. Metrics that require those splits remain unavailable in the observed tables. Separately labeled conditional rows use the curation class totals. The comparison is aggregate and unpaired. [ESM_2 baseline](../../results/evaluation/10-cross-slr/ESM_2/historical-aggregate-metrics.csv) · [TESTNN baseline](../../results/evaluation/10-cross-slr/TESTNN/historical-aggregate-metrics.csv) · [DTCPS baseline](../../results/evaluation/10-cross-slr/DTCPS/historical-aggregate-metrics.csv)
+The historical outcome export has 114, 175, and 401 records per prompt for ESM2, TESTNN and DTCPS respectively. The definite confusion counts for all six historical runs agree with their corresponding aggregate rows in the GPT-4-Turbo workbook. The plans retain each baseline's observed TP, TN, FP, FN and UK counts. Historical UK class splits remain unverified. Metrics that require those splits remain unavailable in the observed tables. Separately labeled conditional rows use the curation class totals. The comparison is aggregate and unpaired. ESM_2 baseline (`results/evaluation/10-cross-slr/ESM_2/historical-aggregate-metrics.csv`) · TESTNN baseline (`results/evaluation/10-cross-slr/TESTNN/historical-aggregate-metrics.csv`) · DTCPS baseline (`results/evaluation/10-cross-slr/DTCPS/historical-aggregate-metrics.csv`)
 
 ## Prompts
 
@@ -29,7 +29,6 @@ The exact adapted prompts are stored beside each manifest under `results/evaluat
 The 690 eligible articles require 1,380 initial requests. At concurrency 8 the planning estimate is roughly 72 seconds of execution and US$0.060, before retries. The estimate scales TRUSTSE timing and output token measurements by request count and adjusts input tokens using request byte lengths.
 
 ~~~powershell
-Set-Location 'D:\Documents\UdM\sms\dev\scripts\Jev4SLR'
 $Python = '.\.venv\Scripts\python.exe'
 & $Python -m scripts.cross_slr_benchmark validate
 if ($LASTEXITCODE -ne 0) { throw 'Benchmark validation failed.' }
@@ -51,7 +50,7 @@ The runner skips the completed TRUSTSE and BEHAVE experiments. Completion means 
 
 ## Completed aggregate analysis
 
-The researcher executed all six added runs. The offline analysis verified the 1,380 new responses and reused the earlier TRUSTSE and BEHAVE evidence. It evaluated the frozen gates and the exact retrospective curves. Summaries cover all five reviews, the four reviews outside TRUSTSE, and the three added reviews. The archived two-review report is independently reproducible. [Expanded completion report](../../results/evaluation/10-cross-slr/analysis-expanded/completion-report.md) · [Frozen metrics](../../results/evaluation/10-cross-slr/analysis-expanded/frozen-policy-effectiveness.csv) · [Retrospective curves](../../results/evaluation/10-cross-slr/analysis-expanded/retrospective-curves.svg)
+The researcher executed all six added runs. The offline analysis verified the 1,380 new responses and reused the earlier TRUSTSE and BEHAVE evidence. It evaluated the frozen gates and the exact retrospective curves. Summaries cover all five reviews, the four reviews outside TRUSTSE, and the three added reviews. The archived two-review report is independently reproducible. Expanded completion report (`results/evaluation/10-cross-slr/analysis-expanded/completion-report.md`) · Frozen metrics (`results/evaluation/10-cross-slr/analysis-expanded/frozen-policy-effectiveness.csv`) · Retrospective curves (`results/evaluation/10-cross-slr/analysis-expanded/retrospective-curves.svg`)
 
 Run the offline analysis against the completed databases with Matplotlib installed. Use a fresh output path.
 

@@ -1,0 +1,1 @@
+The fictional review examines trust in software ecosystems. Retain studies that investigate trust in software packages, maintainers, or other software ecosystem participants. Exclude studies clearly outside that topic. Use only the title and abstract. Retain uncertain cases for human assessment.

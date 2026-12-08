@@ -9,4 +9,4 @@
 - Keep documentation concise and runnable. Record decisions affecting research methodology, and obtain researcher approval for substantive changes beyond the active scope.
 - Use MockJev for screening in automated tests. Use synthetic responses or mocked HTTP for transport error cases. Never call the real Jev API or use live credentials during tests. Keep authorized live experiments separate from the test suite.
 - Use focused tests for external contracts, evidence integrity, retries, and resumption. Cover distinct failure modes and run the full suite when behavior changes.
-- Execute live smoke tests and large-scale experiments only with explicit authorization. Keep credentials, private datasets, and experimental results out of Git.
+- Execute live smoke tests and large-scale experiments only with explicit authorization. Version the reviewed aggregate benchmark under `benchmark/` and synthetic examples under `examples/`. Keep credentials, source articles and labels, article-level predictions, raw API evidence, databases, and intermediate outputs out of Git.

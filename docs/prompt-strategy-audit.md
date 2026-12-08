@@ -2,7 +2,7 @@
 
 ## Source verification
 
-The supplied [original COT prompt](../data/trustse_COT.txt) is recorded in SQLite with SHA-256 `119455974213d1745373c6e3ce576c75d4587f81c523545d78167babd4ba1ec4`. The researcher supplied the [original TRUSTSE SELECTION prompt](../data/trustse_SELECTION.txt) on December 7, 2026. The archive preserves the contents of the supplied code block as UTF-8 with LF line endings and a final newline. Its SHA-256 is `2d109e2595734fc2a2b224fdec2a60f5ed71a620e6653032aa9e31b9f8649cbb`.
+The supplied original COT prompt (`data/trustse_COT.txt`) is recorded in SQLite with SHA-256 `119455974213d1745373c6e3ce576c75d4587f81c523545d78167babd4ba1ec4`. The researcher supplied the original TRUSTSE SELECTION prompt (`data/trustse_SELECTION.txt`) on December 7, 2026. The archive preserves the contents of the supplied code block as UTF-8 with LF line endings and a final newline. Its SHA-256 is `2d109e2595734fc2a2b224fdec2a60f5ed71a620e6653032aa9e31b9f8649cbb`.
 
 The historical GPT-4 export contains 530 TRUSTSE decisions under SELECTION and 530 under COT. The columns are `Prompt`, `Dataset`, `Article`, and `Decision`. The TRUSTSE rows match the manuscript's replication export. The researcher's supplied text establishes the prompt source for Increment 6B. The CSV provides no historical request bodies or prompt hashes to independently verify the bytes sent to GPT-4.
 
@@ -34,8 +34,8 @@ Both prompts use the same substantive screening criteria, including the exclusio
 
 | Comparison baseline | Registered protocol | Adapted SHA-256 |
 | --- | --- | --- |
-| E02 and E02-D2 | [COT for binary Choice](../data/trustse_COT_jev.txt) | `517dce61e7b69a978f4ee7aa2d636756d53e8539706f020d45effd3be82d05ec` |
-| E03-MAYBE and E03-MAYBE-D2 | [COT for four-way Choice](../data/trustse_COT_jev_four_way.txt) | `ce7727907d7de1ec4a2adde6435d37495e144275188eaecbbcba80da7cbbb3c1` |
+| E02 and E02-D2 | COT for binary Choice (`data/trustse_COT_jev.txt`) | `517dce61e7b69a978f4ee7aa2d636756d53e8539706f020d45effd3be82d05ec` |
+| E03-MAYBE and E03-MAYBE-D2 | COT for four-way Choice (`data/trustse_COT_jev_four_way.txt`) | `ce7727907d7de1ec4a2adde6435d37495e144275188eaecbbcba80da7cbbb3c1` |
 
 The four primary comparator runs are complete on `typesafe/jev-1.14-20261014`. Each accepted payload has one title, one abstract, and one screening question. Binary native order is INCLUDE, EXCLUDE. Four-way native order is INCLUDE, EXCLUDE, MAYBE_INCLUDE, MAYBE_EXCLUDE. The same order and definitions apply on both samples. The definitions come from the accepted request evidence and match [the standard Choice criteria](../src/jev_screening/screening.py).
 

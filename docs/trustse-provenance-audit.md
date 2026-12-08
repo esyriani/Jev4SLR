@@ -4,7 +4,7 @@ The audit read the source files and SQLite snapshot without changing labels, eli
 
 ## Secondary and tertiary studies
 
-Step 3 of [the supplied COT prompt](../data/trustse_COT.txt) explicitly excludes secondary and tertiary studies. The Jev adaptations inherit this rule. The available prompt files establish where the rule appears. They do not identify who introduced it or why.
+Step 3 of the supplied COT prompt (`data/trustse_COT.txt`) explicitly excludes secondary and tertiary studies. The Jev adaptations inherit this rule. The available prompt files establish where the rule appears. They do not identify who introduced it or why.
 
 Hou and Jansen's published exclusion criteria cover access to full text, peer review, language, and specific formats such as short papers and gray literature. The list omits a blanket ban on secondary studies. The authors explicitly added a systematic literature review by snowballing and cite Badampudi et al.'s software-component review in their synthesis of source-code availability as a trust factor. The blanket COT exclusion therefore differs from the published review practice. [Original review, Sections 3.2.3, 3.2.5 and Source Code Quality and Architecture](https://link.springer.com/article/10.1007/s10664-022-10238-y)
 
@@ -12,7 +12,7 @@ The current record `7c91e550-bd58-499f-859f-1cb6578a4e18` is Badampudi et al.'s 
 
 ## Label stages
 
-The [PostgreSQL dump](../data/results.sql) and [SQLite snapshot](../data/results.sqlite) match for all 451 TRUSTSE article IDs and both decision columns. Both columns already agree in the dump. The newly supplied corpus export is byte-identical to the earlier TSV. Its 451 rows match the SQLite records as a multiset of title, abstract, DOI, BibTeX, and both labels after normalizing line endings and empty fields. The export repeats one `key` value across all rows, so the verification used record contents. [New corpus export](../data/trustse/trustse.csv) · [Earlier export](../data/trustse.csv)
+The PostgreSQL dump (`data/results.sql`) and SQLite snapshot (`data/results.sqlite`) match for all 451 TRUSTSE article IDs and both decision columns. Both columns already agree in the dump. The newly supplied corpus export is byte-identical to the earlier TSV. Its 451 rows match the SQLite records as a multiset of title, abstract, DOI, BibTeX, and both labels after normalizing line endings and empty fields. The export repeats one `key` value across all rows, so the verification used record contents. New corpus export (`data/trustse/trustse.csv`) · Earlier export (`data/trustse.csv`)
 
 | Current labels in both columns | Articles |
 | --- | ---: |
@@ -27,9 +27,9 @@ The source worksheet is headed as the result of applying inclusion and exclusion
 
 ## Historical aggregate reference
 
-The researcher supplied COT and SELECTION matrices with 530 decisions each. Their TP, TN, FP, FN, and collapsed UK counts match the historical outcome export. The supplied matrices also distinguish MAYBE_INCLUDE from MAYBE_EXCLUDE and establish the corresponding gold-label counts in each row. [Archived matrices](../data/reference/trustse-historical/confusion-matrices.csv) · [Corroborating outcome export](../data/final_gpt4_data_parsed_2-30740.csv)
+The researcher supplied COT and SELECTION matrices with 530 decisions each. Their TP, TN, FP, FN, and collapsed UK counts match the historical outcome export. The supplied matrices also distinguish MAYBE_INCLUDE from MAYBE_EXCLUDE and establish the corresponding gold-label counts in each row. Archived matrices (`data/reference/trustse-historical/confusion-matrices.csv`) · Corroborating outcome export (`data/final_gpt4_data_parsed_2-30740.csv`)
 
-Both MAYBE rows contribute to UK. `UK_POS` sums the gold INCLUDE column across the two rows, and `UK_NEG` sums the gold EXCLUDE column. The metrics use the existing evaluation definitions on the supplied counts. Classification recall and specificity use definite outcomes. Retention recall and prefiltering loss include UK in the relevant-article denominator. [Computed metrics](../data/reference/trustse-historical/metrics.csv) · [Archive provenance](../data/reference/trustse-historical/provenance.json)
+Both MAYBE rows contribute to UK. `UK_POS` sums the gold INCLUDE column across the two rows, and `UK_NEG` sums the gold EXCLUDE column. The metrics use the existing evaluation definitions on the supplied counts. Classification recall and specificity use definite outcomes. Retention recall and prefiltering loss include UK in the relevant-article denominator. Computed metrics (`data/reference/trustse-historical/metrics.csv`) · Archive provenance (`data/reference/trustse-historical/provenance.json`)
 
 These aggregate artifacts are stored outside the Jev experiment registry and evaluation exports. The aggregate evidence leaves article-level gold and MAYBE assignments, confidence values, and execution metadata unresolved. The researcher subsequently supplied the original SELECTION text. D1 and D2 are balanced development samples. [Prompt strategy audit](prompt-strategy-audit.md)
 

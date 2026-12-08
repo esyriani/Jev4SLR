@@ -25,8 +25,8 @@ To redo the reference-stage inspection, compare the curation TSV's screened labe
 
 ## Reports
 
-- [Dataset alignment and reference stage](../../results/evaluation/8a-trustse-alignment/dataset-alignment-report.md)
-- [Historical GPT-4-Turbo evidence](../../results/evaluation/8a-trustse-alignment/historical-gpt4-artifact-inventory.md)
-- [Prompt provenance](../../results/evaluation/8a-trustse-alignment/prompt-provenance-report.md)
-- [Comparative evaluation readiness](../../results/evaluation/8a-trustse-alignment/comparative-evaluation-readiness.md)
-- [Frozen input and output fingerprints](../../results/evaluation/8a-trustse-alignment/reference-snapshot-manifest.json)
+- Dataset alignment and reference stage (`results/evaluation/8a-trustse-alignment/dataset-alignment-report.md`)
+- Historical GPT-4-Turbo evidence (`results/evaluation/8a-trustse-alignment/historical-gpt4-artifact-inventory.md`)
+- Prompt provenance (`results/evaluation/8a-trustse-alignment/prompt-provenance-report.md`)
+- Comparative evaluation readiness (`results/evaluation/8a-trustse-alignment/comparative-evaluation-readiness.md`)
+- Frozen input and output fingerprints (`results/evaluation/8a-trustse-alignment/reference-snapshot-manifest.json`)

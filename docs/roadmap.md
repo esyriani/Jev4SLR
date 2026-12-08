@@ -21,7 +21,7 @@
 | 10C | [Aggregate comparative evaluation](experiments/10-cross-slr.md#phase-10c--offline-analysis) (completed). Frozen-policy results, exact retrospective curves, and cross-review summaries. |
 | 10 extension | [ESM_2, TESTNN and DTCPS](experiments/10-transfer-extension.md) (completed). Accepted 1,380 new responses and reported aggregate results across all five reviews. |
 
-The comparative study covers 530 complete-text TRUSTSE records, including 109 INCLUDE references, and 584 original BEHAVE submission records, including 144 INCLUDE references. BEHAVE historical gold totals remain unverified. The aggregate report distinguishes frozen-policy performance from retrospective sweeps and discloses development overlap.
+The [public benchmark](../benchmark/README.md) covers 1,804 articles across five reviews. It distinguishes frozen-policy performance from retrospective sweeps and discloses development overlap. The detailed experiment notes refer to private workspace paths for the original evidence.
 
 ## Completed implementation scope
 
