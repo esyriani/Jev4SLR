@@ -5,7 +5,7 @@ import pytest
 from jev_screening import exclusion_policy, experiment_db as store, experiments, reference_snapshots as refs, screening
 from jev_screening.study_provenance import digest, json_bytes
 from scripts import compare_trustse as trustse, cross_slr_benchmark as runner
-from scripts.prepare_cross_slr import aggregate_baselines, historical_summary, inventory
+from scripts.prepare_cross_slr import aggregate_baselines, historical_summary, inventory, transfer_prompt, verify_transfer_source
 
 
 def test_candidate_workflow_verifies_blocks_interrupts_and_resumes(research_database, tmp_path, monkeypatch):
@@ -118,3 +118,28 @@ def test_inventory_keeps_historical_only_curation_and_aliases(tmp_path):
     assert esm["historical_name"] == "ESM2" and esm["COT_n"] == 1
     assert other["dataset"] == "OTHER" and other["total_articles"] is None
     assert (other["submitted_total"], other["submitted_eligible"], other["submitted_include"]) == (2, 1, 1)
+
+
+def test_transfer_curation_and_historical_workbook_gate(tmp_path):
+    path = tmp_path / "Review.tsv"
+    path.write_text("key\ttitle\tabstract\tscreened_decision\tfinal_decision\n"
+                    "1\tOne\tAbstract\tIncluded\tExcluded\n"
+                    "2\tTwo\tAbstract\tExcluded\tExcluded\n"
+                    "3\tThree\t\tIncluded\tIncluded\n", encoding="utf-8")
+    history = historical_summary({"COT": {"x": "TP", "y": "TN"}, "SELECTION": {"x": "TP", "y": "TN"}})
+    definite = {"definite_counts": {"TP": 1, "TN": 1, "FP": 0, "FN": 0}, "definite_count": 2}
+    audit = {"dataset": "REVIEW", "submitted_sha256": digest(path.read_bytes()), "historical_csv_sha256": "frozen",
+             "submitted_rows": 3, "eligible_labels": {"INCLUDE": 1, "EXCLUDE": 1},
+             "historical_workbook": {"points": {"COT": definite, "SELECTION": definite}}}
+    assert verify_transfer_source("REVIEW", path, history, audit, "frozen") == audit["eligible_labels"]
+    with pytest.raises(ValueError, match="historical workbook"):
+        history["points"]["COT"]["FN"] = 1
+        verify_transfer_source("REVIEW", path, history, audit, "frozen")
+
+    review = {"overview": "Verified domain", "topic": "Scope", "questions": "Questions", "eligibility": "Criteria"}
+    template = ("Previous overview\n\nFrozen task.\n\nFollow these steps when making your decisions:\n"
+                "1. Old topic\n2. Old questions\n3. Old criteria\n4. Make a decision.\nFrozen outcome definitions.\n")
+    assert transfer_prompt(review, template) == (
+        "Verified domain\n\nFrozen task.\n\nFollow these steps when making your decisions:\n"
+        "1. Determine topic relevance. Scope\n2. Consider the research questions. Questions\n"
+        "3. Check study eligibility. Criteria\n4. Make a decision.\nFrozen outcome definitions.\n")

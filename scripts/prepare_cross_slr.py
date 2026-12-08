@@ -20,6 +20,9 @@ from scripts.cross_slr_benchmark import ROOT, validate
 
 SENT = Path("data/reference/behave-curation")
 BASED_ON = Path("docs/experiments/10-behave-protocol")
+TRANSFER_SOURCES = Path("data/reference/cross-slr-extension")
+TRANSFER_PROTOCOLS = Path("docs/experiments/10-transfer-protocols")
+TRANSFER_REVIEWS = {"ESM_2": "ESM_2.tsv", "TESTNN": "TestNN.tsv", "DTCPS": "DTCPS.tsv"}
 GOLD_BY_OUTCOME = {"TP": "INCLUDE", "FN": "INCLUDE", "TN": "EXCLUDE", "FP": "EXCLUDE"}
 ALIASES = {"esm_2": "ESM2", "gamese": "GAMESEFINAL"}
 LOCAL_FIELDS = ("total_articles", "include", "exclude", "include_prevalence", "complete_text",
@@ -79,7 +82,7 @@ def aggregate_baselines(points, include, exclude):
                             "negative_exclusion_rate", "prefiltering_loss")
     records = []
     for prompt, counts in points.items():
-        tp, tn, fp, fn, uk = (counts[key] for key in ("TP", "TN", "FP", "FN", "UK"))
+        tp, tn, fp, fn, uk = (counts.get(key, 0) for key in ("TP", "TN", "FP", "FN", "UK"))
         uk_pos, uk_neg = include - tp - fn, exclude - tn - fp
         if min(uk_pos, uk_neg) < 0 or uk_pos + uk_neg != uk:
             raise ValueError(f"{prompt} archive counts are incompatible with the proposed class totals.")
@@ -91,6 +94,75 @@ def aggregate_baselines(points, include, exclude):
             {"prompt": prompt, "basis": "conditional_on_curation_class_totals", **metrics},
         ])
     return records
+
+
+def verify_transfer_source(dataset, source, history, audit, historical_sha):
+    if (audit["dataset"] != dataset or audit["submitted_sha256"] != digest(source.read_bytes())
+            or audit["historical_csv_sha256"] != historical_sha):
+        raise ValueError(f"{dataset} source or historical export differs from the reviewed evidence.")
+    records = read_population(source)
+    labels = Counter(eligible_articles(records).values())
+    n = sum(labels.values())
+    if (len(records) != audit["submitted_rows"] or labels != audit["eligible_labels"]
+            or (history["COT_n"], history["SELECTION_n"]) != (n, n)
+            or not history["historical_id_sets_match"] or history["historical_conflicting_gold"] != 0):
+        raise ValueError(f"{dataset} eligibility or historical outcome counts differ from the audit.")
+    counts = audit["historical_workbook"]["points"]
+    if set(counts) != {"COT", "SELECTION"} or any(
+            row["definite_counts"] != {key: history["points"][name].get(key, 0) for key in GOLD_BY_OUTCOME}
+            or row["definite_count"] != n - history["points"][name].get("UK", 0) for name, row in counts.items()):
+        raise ValueError(f"{dataset} historical workbook and outcome export differ.")
+    return labels
+
+
+def transfer_prompt(review, template):
+    """Replace the review-specific paragraphs while preserving the established task wording."""
+    marker = "Follow these steps when making your decisions:\n"
+    _, task = template.split("\n\n", 1)
+    introduction, steps = task.split(marker, 1)
+    _, decision = steps.split("\n4. Make a decision", 1)
+    return (review["overview"] + "\n\n" + introduction + marker
+            + "1. Determine topic relevance. " + review["topic"] + "\n"
+            + "2. Consider the research questions. " + review["questions"] + "\n"
+            + "3. Check study eligibility. " + review["eligibility"] + "\n"
+            + "4. Make a decision" + decision)
+
+
+def make_transfer_plan(dataset, source_root, historical, completed, output):
+    source_dir = source_root / dataset
+    source = source_dir / TRANSFER_REVIEWS[dataset]
+    audit = (source_dir / "source-audit.json").read_bytes()
+    review = json.loads(audit)
+    history = historical_summary(historical_records(historical)[ALIASES.get(dataset.lower(), dataset)])
+    sha = digest(historical.read_bytes())
+    labels = verify_transfer_source(dataset, source, history, review, sha)
+    workbook = review["source_workbook"]
+    for name, expected in ((workbook["filename"], workbook["sha256"]),
+                           ("SR_metadata.xlsx", review["curation_metadata_sha256"]),
+                           ("Datasets_overview.xlsx", review["curation_overview_sha256"]),
+                           (source.stem + ".py", review["curation_script_sha256"])):
+        if digest((source_dir / name).read_bytes()) != expected:
+            raise ValueError(f"{dataset} curation provenance changed: {name}")
+    archive = aggregate_baselines(history["points"], labels["INCLUDE"], labels["EXCLUDE"])
+    review_path = TRANSFER_PROTOCOLS / f"{dataset}.json"
+    protocol = json.loads(review_path.read_bytes())
+    with TemporaryDirectory(prefix="jev-transfer-prompts-") as directory:
+        protocols = {}
+        for key in trustse.EXPECTED:
+            path = Path(directory) / f"{dataset}-{key}.txt"
+            template = (BASED_ON / f"{key}.txt").read_text(encoding="utf-8")
+            path.write_bytes(transfer_prompt(protocol, template).encode("utf-8"))
+            # register_prompt keeps the reviewed source object as provenance and sends only the adapted instructions.
+            protocols[key] = (review_path, path)
+        prepare(dataset, source, completed, output, protocols, review["stage"], [], {
+            "source/source-audit.json": audit,
+            "historical-aggregate-metrics.csv": csv_bytes(tuple(archive[0]), (row.values() for row in archive)),
+            "historical-outcomes-audit.json": json_bytes({**history, "source_sha256": sha,
+                "UK_POS": None, "UK_NEG": None,
+                "aggregate_alignment": "Original submitted complete-text cohort and historical aggregates share "
+                                       "the same population size. Historical class totals remain unverified.",
+            }),
+        })
 
 
 def inventory(local_path, outcome_path, submitted):
@@ -237,6 +309,8 @@ def main(argv=None):
     parser.add_argument("--local-inventory", type=Path, default=trustse.RESULTS / "6c-prep/dataset-inventory.csv")
     parser.add_argument("--submitted", type=Path, default=SENT)
     parser.add_argument("--trustse", type=Path, default=trustse.OUTPUT)
+    parser.add_argument("--dataset", type=str.upper, choices=("BEHAVE", *TRANSFER_REVIEWS), default="BEHAVE")
+    parser.add_argument("--transfer-sources", type=Path, default=TRANSFER_SOURCES)
     args = parser.parse_args(argv)
     if args.phase == "inventory":
         rows = inventory(args.local_inventory, args.historical, args.submitted)
@@ -244,6 +318,10 @@ def main(argv=None):
         with new_artifacts({args.output or ROOT / "dataset-inventory.csv":
                             csv_bytes(fields, ([row.get(key) for key in fields] for row in rows))}):
             pass
+        return
+    if args.dataset in TRANSFER_REVIEWS:
+        make_transfer_plan(args.dataset, args.transfer_sources, args.historical, args.trustse,
+                           args.output or ROOT / args.dataset)
         return
     source = args.submitted / "Behave.tsv"
     review = args.submitted / "historical-workbook-extract.json"

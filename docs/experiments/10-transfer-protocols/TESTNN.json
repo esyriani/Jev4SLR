@@ -1,0 +1,8 @@
+{
+  "source": "Zhang et al., Testing and verification of neural-network-based safety-critical control software, sections 1 and 3.2–3.3, and SR_metadata.xlsx, TestNN worksheet.",
+  "url": "https://arxiv.org/abs/1910.06715",
+  "overview": "You are an expert conducting a systematic literature review of testing and verification for neural-network-based safety-critical control software. The review concerns software that controls physical systems where failures may cause serious harm. Neural networks may be trained before deployment or continue learning during operation. The review searched the 2011–2018 literature.",
+  "topic": "Does the article concern a safety-critical cyber-physical system, either generally or in a specific application, and present or study a testing or verification approach for control software based on modern neural networks?",
+  "questions": "What are the characteristics of studies in this area? What testing and verification approaches and tools have been proposed? What limitations do the studies identify?",
+  "eligibility": "Require the safety-critical cyber-physical context, a testing or verification focus for neural-network-based control software, and relevance to modern neural networks. The review excludes non-peer-reviewed publications, articles written in a language other than English, inaccessible full texts, and papers unrelated to modern neural networks. Short length, work-in-progress status, and preprint status are not automatic reasons to exclude. Apply these criteria when the title and abstract establish them. Follow the leniency preference when the evidence is uncertain."
+}

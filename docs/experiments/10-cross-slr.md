@@ -1,6 +1,8 @@
-# Increment 10A–10B · Cross-SLR benchmark
+# Increment 10 · Cross-SLR benchmark
 
-The aggregate benchmark uses the completed Increment 9 TRUSTSE runs and the original submitted BEHAVE curation cohort. Only the two BEHAVE runs need manual execution. The 10C comparison begins after the researcher confirms completion.
+The aggregate benchmark reuses the completed Increment 9 TRUSTSE runs. The researcher manually executed the two runs on the original submitted BEHAVE curation cohort. Phase 10C verified accepted evidence and used both datasets in the offline analysis. [Completion report](../../results/evaluation/10-cross-slr/analysis/completion-report.md)
+
+The completed [cross-SLR extension](10-transfer-extension.md) evaluates ESM_2, TESTNN and DTCPS using the same frozen policies.
 
 ## Dataset inventory
 
@@ -113,3 +115,13 @@ To rebuild for independent verification, use new output locations. For the full 
 & $Python -m scripts.prepare_cross_slr prepare --output 'results/evaluation/10-replay/BEHAVE'
 & $Python -m scripts.cross_slr_benchmark validate --root 'results/evaluation/10-replay'
 ~~~
+
+## Phase 10C · Offline analysis
+
+Run from the repository root with Matplotlib installed. The completed benchmark databases, frozen files, and execution logs provide the inputs. Use a fresh output path for reproduction.
+
+~~~powershell
+& $Python -m scripts.analyze_cross_slr --output 'results/evaluation/10-analysis-replay' --test-results 'results/evaluation/10-cross-slr/automated-tests-analysis.xml'
+~~~
+
+The analyzer opens both databases read-only, validates plan and cohort hashes, and checks each accepted response against persisted native values and execution telemetry. It applies the frozen gates and enumerates the same scores at exact observed boundaries for the retrospective analysis. The historical comparison uses archived per-review counts. BEHAVE class-split-dependent historical measures remain unavailable in the main tables. The plotted ranges reflect the possible UK splits. The conditional points use BEHAVE's curation totals. Aggregate tables report pooled and review-level statistics with and without TRUSTSE. Figures are available as SVG and PNG. [Comparison report](../../results/evaluation/10-cross-slr/analysis/completion-report.md) · [Output fingerprints](../../results/evaluation/10-cross-slr/analysis/artifact-sha256.json)

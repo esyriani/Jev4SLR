@@ -52,7 +52,7 @@ def _read_csv(path):
         return list(csv.DictReader(stream))
 
 
-def _summarize_execution(name, saved, db, events):
+def summarize_execution(name, saved, db, events):
     experiment = saved["experiment_id"]
     attempts = db.execute("SELECT * FROM jev_attempts WHERE experiment_id=?", (experiment,)).fetchall()
     accepted = experiments.selected_attempts(db, experiment)
@@ -125,7 +125,7 @@ def _load(output, manifest, choices):
             if any(r["backend"] != "openrouter" or r["configured_concurrency"] != manifest["concurrency"]
                    or r["experiment_input_sha256"] != plan["experiment_input_sha256"] for r in events[name]):
                 raise ValueError(f"{name} execution sessions differ from the approved controls.")
-            execution, failures, accepted = _summarize_execution(config, plan, db, events[name])
+            execution, failures, accepted = summarize_execution(config, plan, db, events[name])
             if any(row["model_returned"] != frozen["returned_build"] for row in accepted.values() if row["status"] == "ok"):
                 raise ValueError(f"{name} contains a different model build and cannot enter the frozen comparison.")
             result = evaluation_reports.evaluate(db, name, evaluation.DEFAULT_CONFIDENCE_THRESHOLD,

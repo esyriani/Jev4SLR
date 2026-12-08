@@ -1,0 +1,8 @@
+{
+  "source": "Somers et al., Digital-twin-based testing for cyber–physical systems, sections 6.1 and 6.2.4–6.2.6, and SR_metadata.xlsx, DTCPS worksheet.",
+  "doi": "10.1016/j.infsof.2022.107145",
+  "overview": "You are an expert conducting a systematic literature review of techniques that use digital twins to test cyber-physical systems. In this review, a digital twin is a virtual representation that receives live data about a physical asset or process and provides a functional output. A cyber-physical system has software that interacts with a physical component. A test oracle determines whether observed behaviour is correct.",
+  "topic": "Does the article describe an implemented testing technique in which a digital twin is used to test a cyber-physical system?",
+  "questions": "Which cyber-physical systems are tested using digital twins? How are test oracles defined? Which white-box, black-box, or grey-box modelling approaches are used? How are test cases defined, and what does that imply for their inputs?",
+  "eligibility": "All inclusion criteria must be met: at least one testing technique is described, its system under test is cyber-physical, and a digital twin performs the testing. Exclude work whose twin lacks a live data coupling, work that only proposes future use of a twin, articles written in a language other than English, and work outside journals or conference proceedings. The review's quality checks ask whether the study answers its own research questions and whether its methodology, data, and results support reproduction. Apply the documented criteria to evidence available from the title and abstract. Follow the leniency preference when the evidence is uncertain."
+}
