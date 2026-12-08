@@ -29,9 +29,9 @@ Dataset experiments use a local PromptSR-compatible SQLite file with `Dataset` a
 
 ## Five-review benchmark
 
-The public bundle covers 1,804 records from TRUSTSE, BEHAVE, ESM_2, TESTNN, and DTCPS. It includes the exact frozen E02 and E07 prompts and gates, aggregate confusion counts, Work Saved and evidence-loss curves, and aggregate execution measurements. The historical GPT-4-Turbo comparison is unpaired. Historical metrics that require unavailable class totals are blank.
+The public bundle covers 1,804 records from TRUSTSE, BEHAVE, ESM_2, TESTNN, and DTCPS. It includes the exact frozen Jev-Binary and Jev-FourWay prompts and gates, aggregate confusion counts, Work Saved and evidence-loss curves, and aggregate execution measurements. The historical GPT-4-Turbo comparison is unpaired. Historical metrics that require unavailable class totals are blank.
 
-At the frozen operating points, E02 and E07 saved 32.71% and 32.65% of screening work, respectively. Both missed 57 of 533 relevant records. Transfer varied by review. TESTNN had the highest frozen evidence loss, at 47.06% for E02 and 43.53% for E07.
+At the frozen operating points, Jev-Binary and Jev-FourWay saved 32.71% and 32.65% of screening work, respectively. Both missed 57 of 533 relevant records. Transfer varied by review. TESTNN had the highest frozen evidence loss, at 47.06% for Jev-Binary and 43.53% for Jev-FourWay.
 
 [Benchmark data and results](benchmark/README.md) · [Frozen metrics](benchmark/frozen-results.csv) · [Retrospective curves](benchmark/retrospective-curves.svg)
 

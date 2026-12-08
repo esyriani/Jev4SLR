@@ -288,8 +288,8 @@ def plot(output: Path) -> None:
                 if row["analysis_point"] in DESCRIPTIVE:
                     grid[row["sample"], row["configuration"]].append(row)
 
-    visual = {"E02": ("#17647b", "o", "--"), "E06": ("#17647b", "o", "-"),
-              "E03-MAYBE": ("#a84d29", "s", "--"), "E07": ("#a84d29", "s", "-")}
+    visual = {"Jev-Binary": ("#17647b", "o", "--"), "E06": ("#17647b", "o", "-"),
+              "E03-MAYBE": ("#a84d29", "s", "--"), "Jev-FourWay": ("#a84d29", "s", "-")}
     views = (("prefiltering_loss", "work_saved", "Evidence loss", "Work Saved"),
              ("retention_recall", "work_saved", "Retention recall", "Work Saved"),
              ("prefiltering_loss", "negative_exclusion_rate", "Evidence loss", "Negative exclusion rate"),

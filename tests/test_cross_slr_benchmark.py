@@ -50,7 +50,7 @@ def test_candidate_workflow_verifies_blocks_interrupts_and_resumes(research_data
     (directory / runner.MANIFEST).write_bytes(json_bytes(manifest))
     source_sha = digest(source.read_bytes())
     mock = tmp_path / "mock"
-    options = ["--root", str(directory.parent), "--dataset", "TEST", "--configuration", "E02", "--mock-output", str(mock)]
+    options = ["--root", str(directory.parent), "--dataset", "TEST", "--configuration", "Jev-Binary", "--mock-output", str(mock)]
     assert runner.main(["validate", *options]) == 0
     assert runner.main(["run", *options]) == 2
 
@@ -67,7 +67,7 @@ def test_candidate_workflow_verifies_blocks_interrupts_and_resumes(research_data
         assert runner.main(["mock", *options]) == 130
     with store.open_database(mock / "TEST" / runner.DATABASE, writable=False) as db:
         committed = {row["article_id"]: row["request_json"] for row in
-                     experiments.selected_attempts(db, "E02-MOCK").values() if row["status"] == "ok"}
+                     experiments.selected_attempts(db, "Jev-Binary-MOCK").values() if row["status"] == "ok"}
         assert 0 < len(committed) < 12
     assert runner.main(["mock", *options]) == 0
     assert runner.main(["mock", *options]) == 0
@@ -83,7 +83,7 @@ def test_candidate_workflow_verifies_blocks_interrupts_and_resumes(research_data
 
 def test_build_drift_stops_dispatch_and_history_keeps_contradictory_gold_separate(monkeypatch, research_database):
     policy = {"returned_build": "typesafe/jev-1.14-20261014"}
-    config = experiments.Config("E02", "TEST", "cohort", "COT")
+    config = experiments.Config("Jev-Binary", "TEST", "cohort", "COT")
     with store.open_database(research_database) as db:
         def changed_model(_db, _path, _config, *, concurrency, on_attempt):
             for model, error in ((config.model, None), ("typesafe/jev-1.15", "Model version mismatch")):

@@ -17,7 +17,7 @@ ORIGINAL_SHA256 = "2d109e2595734fc2a2b224fdec2a60f5ed71a620e6653032aa9e31b9f8649
 FINAL_QUESTION = "Based on the above criteria, should the article be retained for full-text screening?\n"
 FOUR_WAY_START = "Based on the criteria above, select exactly one of the four Choice outcomes:\n"
 VARIANTS = {
-    "E08": ("E02", "SELECTION", "trustse_SELECTION_jev.txt"),
+    "E08": ("Jev-Binary", "SELECTION", "trustse_SELECTION_jev.txt"),
     "E09": ("E03-MAYBE", "SELECTION-4WAY", "trustse_SELECTION_jev_four_way.txt"),
 }
 CONFIGURATIONS = (*PREVIOUS, *VARIANTS)

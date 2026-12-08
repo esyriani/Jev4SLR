@@ -24,7 +24,7 @@ REPLACEMENT = (
     "help answer at least one of the research questions.",
 )
 VARIANTS = (
-    ("E02", "COT-REL", "trustse_COT_jev_rel.txt"),
+    ("Jev-Binary", "COT-REL", "trustse_COT_jev_rel.txt"),
     ("E03-MAYBE", "COT-4WAY-REL", "trustse_COT_jev_four_way_rel.txt"),
 )
 

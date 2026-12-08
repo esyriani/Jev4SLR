@@ -5,8 +5,8 @@ from datetime import datetime
 from decimal import Decimal
 from xml.etree import ElementTree
 
-STYLES = {("Jev", "E02"): ("#136b79", "o"),
-          ("Jev", "E07"): ("#8a477d", "D"),
+STYLES = {("Jev", "Jev-Binary"): ("#136b79", "o"),
+          ("Jev", "Jev-FourWay"): ("#8a477d", "D"),
           ("GPT-4-Turbo", "COT"): ("#97532c", "X"),
           ("GPT-4-Turbo", "SELECTION"): ("#785f1c", "P")}
 
@@ -45,13 +45,13 @@ def plot(tables):
         scale = base + historical if retrospective else base
         for index, axis in enumerate(axes):
             if retrospective:
-                for config in ("E02", "E07"):
+                for config in ("Jev-Binary", "Jev-FourWay"):
                     color, marker = STYLES["Jev", config]
                     cohort = [row for row in base if row["configuration"] == config]
                     pareto = sorted((row for row in cohort if row["nondominated_within_configuration"]), key=_xy)
                     axis.scatter(*zip(*map(_xy, cohort)), color=color, alpha=.30, marker=marker, s=21)
                     axis.plot(*zip(*map(_xy, pareto)), color=color, marker=marker, markersize=4,
-                              linewidth=1.5, label=f"Jev {config} frontier")
+                              linewidth=1.5, label=f"{config} frontier")
                 markers = historical
             else:
                 markers = frozen
@@ -111,7 +111,7 @@ def completion(tables, overlap, test_report=None):
     sizes = tables["matched-fn-budgets"]
     budgets = "\n".join(f"| {config} | " + " | ".join(
         f"{row['N_automatic_exclusions']} ({percentage(row['corpus_work_saved'])}), {row['FN']} FN"
-        for row in sizes if row["configuration"] == config) + " |" for config in ("E02", "E07"))
+        for row in sizes if row["configuration"] == config) + " |" for config in ("Jev-Binary", "Jev-FourWay"))
     targets = "\n".join(
         f"| {r['configuration']} | GPT-4-Turbo {r['gpt4_prompt']} | {r['target_exclusions']} | "
         + (f"{r['N_automatic_exclusions']} | {r['FN']} ({percentage(r['corpus_prefiltering_loss'])}) |"
@@ -138,14 +138,14 @@ def completion(tables, overlap, test_report=None):
     usages = "\n".join(f"| {row['configuration']} | {row['accepted']} | {row['session_wall_seconds']:.2f} | "
                        f"{row['accepted_articles_per_second']:.2f} | {_usage(row['input_tokens'])} | {_usage(row['output_tokens'])} | "
                        f"{_usage(row['cost_usd'])} |" for row in execution)
-    binary, four_way = (next(r for r in results if _key(r) == ("Jev", name)) for name in ("E02", "E07"))
+    binary, four_way = (next(r for r in results if _key(r) == ("Jev", name)) for name in ("Jev-Binary", "Jev-FourWay"))
     interpretation = ("The frozen binary policy saved more work and lost less evidence than the frozen four-way policy."
                       if binary["N_automatic_exclusions"] > four_way["N_automatic_exclusions"] and binary["FN"] < four_way["FN"]
                       else "The frozen binary and four-way tradeoff is shown in the table.")
     selection = next(row for row in results if _key(row) == ("GPT-4-Turbo", "SELECTION"))
     budget_by_configuration = {(row["configuration"], row["maximum_FN"]): row["N_automatic_exclusions"] for row in sizes}
-    binary_leads = all(budget_by_configuration["E02", cap] > budget_by_configuration["E07", cap] for cap in (0, 5, 33))
-    comparison = ("E02 led E07 at all three retrospective budgets." if binary_leads
+    binary_leads = all(budget_by_configuration["Jev-Binary", cap] > budget_by_configuration["Jev-FourWay", cap] for cap in (0, 5, 33))
+    comparison = ("Jev-Binary led Jev-FourWay at all three retrospective budgets." if binary_leads
                   else "The matched budgets show where each Jev configuration saved more work.")
     return f"""# Increment 9 — Aggregate TRUSTSE benchmark
 
@@ -153,7 +153,7 @@ The approved cohort contains 530 articles with 109 INCLUDE and 421 EXCLUDE refer
 
 ## Frozen-policy results
 
-E02 used exclusion probability ≥ 0.91. E07 used top-two margin ≥ 0.46. The exact inclusive thresholds were fixed in Increment 8C.
+Jev-Binary used exclusion probability ≥ 0.91. Jev-FourWay used top-two margin ≥ 0.46. The exact inclusive thresholds were fixed in Increment 8C.
 
 | Configuration | TP | TN | FP | FN | UK | UK_POS | UK_NEG | Work Saved | Evidence loss |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

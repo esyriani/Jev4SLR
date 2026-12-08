@@ -18,7 +18,7 @@ python -m scripts.selection_trustse report --output $destination
 
 The report command checks all four new accepted request sets against the dry-run fingerprints and verifies the prior experiments against their saved prediction and reference hashes. It compares both SELECTION configurations with their same-primitive COT counterparts, then consolidates all eight configurations under the existing evaluator. The Pareto analysis uses exact observed confidence boundaries and inclusive gates. Matched Work Saved holds the allowable number of false negatives at 0, 1, 2, or 3 across the pooled 60 articles.
 
-The `plan` phase validates and registers E08, E08-D2, E09, and E09-D2 before displaying the dry-run counts. The live `run` phase requires authorization and `OPENROUTER_API_KEY`, resumes only those registered plans, and skips saved successes. The execution manifest specifies concurrency 8 and the pinned Jev model. Historical E02–E07 runs serve as stored comparators.
+The `plan` phase validates and registers E08, E08-D2, E09, and E09-D2 before displaying the dry-run counts. The live `run` phase requires authorization and `OPENROUTER_API_KEY`, resumes only those registered plans, and skips saved successes. The execution manifest specifies concurrency 8 and the pinned Jev model. The historical COT configurations serve as stored comparators.
 
 ## Evidence and scope
 

@@ -13,8 +13,8 @@ from jev_screening.storage import csv_bytes, new_artifacts
 from jev_screening.study_provenance import digest, verify_request
 from scripts.validate_trustse import DESCRIPTIVE, PARENTS, frozen_threshold, manifests, verify_d1, verify_sample
 
-CONTRASTS = (("E02", "E04"), ("E03-MAYBE", "E05"))
-DIRECTION_PAIRS = (("E02", "E03-MAYBE"), ("E04", "E05"))
+CONTRASTS = (("Jev-Binary", "E04"), ("E03-MAYBE", "E05"))
+DIRECTION_PAIRS = (("Jev-Binary", "E03-MAYBE"), ("E04", "E05"))
 METRICS = (*reports.CONFUSION_FIELDS, *reports.METRIC_FIELDS)
 CONTEXT = ("sample", "parent_experiment", "analysis_point", "returned_builds")
 TEXT_FIELDS = ("title", "abstract")

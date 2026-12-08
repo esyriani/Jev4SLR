@@ -14,7 +14,7 @@ from jev_screening.study_provenance import digest, json_bytes
 from jev_screening.storage import new_artifacts
 from scripts.validate_trustse import D2, DESCRIPTIVE, frozen_threshold, manifests, verify_sample
 
-PARENTS = {"E02-D2": "0.81", "E03-MAYBE-D2": "0.65"}
+PARENTS = {"Jev-Binary-D2": "0.81", "E03-MAYBE-D2": "0.65"}
 EXPECTED_BUILD = "typesafe/jev-1.14-20261014"
 REPETITIONS = 5
 MANIFEST = "repetition-manifest.json"

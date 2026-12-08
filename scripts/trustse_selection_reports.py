@@ -14,7 +14,7 @@ from jev_screening.study_provenance import digest, json_bytes
 from scripts.selection_trustse import CONFIGURATIONS, CONCURRENCY, EXPECTED_BUILD, MANIFEST, PROVENANCE, SAMPLES, VARIANTS
 from scripts.trustse_prefiltering_reports import accepted_execution, diagnose, operating
 
-PAIRS = (("E02", "E03-MAYBE"), ("E04", "E05"), ("E06", "E07"), ("E08", "E09"))
+PAIRS = (("Jev-Binary", "E03-MAYBE"), ("E04", "E05"), ("E06", "Jev-FourWay"), ("E08", "E09"))
 STAGES = (*SAMPLES, "pooled")
 ADDITIVE = (*reports.SIZE_FIELDS, *reports.NATIVE_COUNTS.values(), *reports.ABSTENTION_FIELDS, "N_confidence_discrepancies",
             *reports.CORPUS_FIELDS[:4])
@@ -172,7 +172,7 @@ def report(database: Path, output: Path):
         diagnose(sample, config, result, tables)
         _errors(sample, config, result, tables)
     _compare_pairs(native, tables)
-    contrasts = tuple(dict.fromkeys((*PAIRS, *(("E02", config) for config in CONFIGURATIONS[1:]))))
+    contrasts = tuple(dict.fromkeys((*PAIRS, *(("Jev-Binary", config) for config in CONFIGURATIONS[1:]))))
     operating(native, tables, contrasts=contrasts)
     tables["budget-dominance"] = budget_dominance(tables["matched-evidence-loss-operating-points"])
     tables["native-errors"].sort(key=lambda row: (row["confusion_category"], -row["derived_confidence"],

@@ -16,7 +16,7 @@ from jev_screening.storage import csv_bytes, new_artifacts
 
 D1 = "trustse-screening-30-seed42"
 D2 = "trustse-screening-30-seed43"
-PARENTS = ("E02", "E04", "E03-MAYBE", "E05")
+PARENTS = ("Jev-Binary", "E04", "E03-MAYBE", "E05")
 DESCRIPTIVE = ("0.0", "0.2", "0.4", "0.6", "0.8", "0.9")
 GRID = tuple(f"{i // 100}.{i % 100:02}" for i in range(101))
 CONFIGURATION = "configuration-manifest.json"

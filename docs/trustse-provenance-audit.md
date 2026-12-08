@@ -12,7 +12,7 @@ The current record `7c91e550-bd58-499f-859f-1cb6578a4e18` is Badampudi et al.'s 
 
 ## Label stages
 
-The PostgreSQL dump (`data/results.sql`) and SQLite snapshot (`data/results.sqlite`) match for all 451 TRUSTSE article IDs and both decision columns. Both columns already agree in the dump. The newly supplied corpus export is byte-identical to the earlier TSV. Its 451 rows match the SQLite records as a multiset of title, abstract, DOI, BibTeX, and both labels after normalizing line endings and empty fields. The export repeats one `key` value across all rows, so the verification used record contents. New corpus export (`data/trustse/trustse.csv`) · Earlier export (`data/trustse.csv`)
+The original PostgreSQL dump and the working SQLite snapshot (`data/results.sqlite`) match for all 451 TRUSTSE article IDs and both decision columns. Both columns already agree in the dump. The supplied corpus exports are byte-identical. Their 451 rows match the SQLite records as a multiset of title, abstract, DOI, BibTeX, and both labels after normalizing line endings and empty fields. The export repeats one `key` value across all rows, so the verification used record contents. The working export is `data/trustse.csv`. The dump and the duplicate export are in the private artifact archive under their original paths.
 
 | Current labels in both columns | Articles |
 | --- | ---: |

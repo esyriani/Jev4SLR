@@ -2,6 +2,7 @@
 
 - Follow the active scope in docs/roadmap.md. Keep the Python 3.10+ CLI standalone, separate from ReLiS and the PromptSR reference code.
 - Use the OpenRouter Decisions API with explicitly versioned TypeSafe Jev models. Default to typesafe/jev-1.14. Keep credentials in environment variables and out of logs and artifacts. Mark MockJev evidence by backend.
+- Use Jev-Binary and Jev-FourWay for the frozen configurations in code, documentation, and results. Use study or cohort suffixes to identify individual executions.
 - Keep request construction, transport, and persistence separate. Send only article text and screening instructions to Jev. Keep human decisions and prior predictions local.
 - Preserve native outputs, raw API evidence, protocol text, and experiment provenance. Protect existing artifacts and resume only when the effective inputs match.
 - Keep src/jev_screening/schema.sql as the final Jev schema. Initialize a research snapshot that has no Jev tables. Reject incompatible schema shapes. Omit migration chains, schema version trackers, and compatibility patches.

@@ -490,7 +490,8 @@ def main(argv=None):
     parser.add_argument("--database", type=Path, default=DATA / "results.sqlite")
     parser.add_argument("--historical", type=Path, default=DATA / "final_gpt4_data_parsed_2-30740.csv")
     parser.add_argument("--matrices", type=Path, default=DATA / "reference/trustse-historical/confusion-matrices.csv")
-    parser.add_argument("--revised-export", action="append", type=Path)
+    parser.add_argument("--revised-export", action="append", type=Path,
+                        help="Revised corpus export. Defaults to data/trustse.csv. Repeat to audit additional copies.")
     parser.add_argument("--original", type=Path, help="candidate with article text, stable IDs, and stored reference labels")
     parser.add_argument("--curation", type=Path, help="distinct upstream curation TSV")
     parser.add_argument("--curation-sent", type=Path, help="alternate export of the upstream curation TSV")
@@ -498,7 +499,7 @@ def main(argv=None):
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args(argv)
     if args.revised_export is None:
-        args.revised_export = [DATA / "trustse.csv", DATA / "trustse/trustse.csv"]
+        args.revised_export = [DATA / "trustse.csv"]
     if args.output.exists():
         parser.error("Choose a fresh output directory.")
     write_report(args, report(args))

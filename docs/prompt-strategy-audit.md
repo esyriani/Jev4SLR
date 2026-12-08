@@ -25,7 +25,7 @@ The public SRBench package has a TRUSTSE example configuration for the random ba
 | Leniency | Favors mistaken inclusion over mistaken exclusion | Same wording | Identical |
 | Uncertainty instructions | Gives a leniency preference for close calls | Gives the same leniency preference | The supplied texts leave missing information and uncertainty categories unspecified |
 | Confidence instructions | No self-reported confidence instruction | No self-reported confidence instruction | Same |
-| Final decision question | Asks about inclusion in the SLR | Asks about retention for full-text screening | SELECTION names the decision stage, as does the E02 adaptation |
+| Final decision question | Asks about inclusion in the SLR | Asks about retention for full-text screening | SELECTION names the decision stage, as does the Jev-Binary adaptation |
 | Output format | Ends with the decision question | Ends with the decision question | Neither supplied artifact specifies serialization |
 
 Both prompts use the same substantive screening criteria, including the exclusion of secondary and tertiary studies. The 6B comparison evaluates whole prompt configurations. SELECTION changes the presentation, makes the ANY rule explicit, and names the screening stage in its original wording. The explicit rule applies when evidence establishes an exclusion criterion. The E03-MAYBE definitions reserve both MAYBE outcomes for insufficient evidence and retain those articles for further assessment, so they can coexist with the original SELECTION rule. The [TRUSTSE provenance audit](trustse-provenance-audit.md) documents the secondary-study restriction and the unresolved stage represented by the stored reference labels.
@@ -34,7 +34,7 @@ Both prompts use the same substantive screening criteria, including the exclusio
 
 | Comparison baseline | Registered protocol | Adapted SHA-256 |
 | --- | --- | --- |
-| E02 and E02-D2 | COT for binary Choice (`data/trustse_COT_jev.txt`) | `517dce61e7b69a978f4ee7aa2d636756d53e8539706f020d45effd3be82d05ec` |
+| Jev-Binary and Jev-Binary-D2 | COT for binary Choice (`data/trustse_COT_jev.txt`) | `517dce61e7b69a978f4ee7aa2d636756d53e8539706f020d45effd3be82d05ec` |
 | E03-MAYBE and E03-MAYBE-D2 | COT for four-way Choice (`data/trustse_COT_jev_four_way.txt`) | `ce7727907d7de1ec4a2adde6435d37495e144275188eaecbbcba80da7cbbb3c1` |
 
 The four primary comparator runs are complete on `typesafe/jev-1.14-20261014`. Each accepted payload has one title, one abstract, and one screening question. Binary native order is INCLUDE, EXCLUDE. Four-way native order is INCLUDE, EXCLUDE, MAYBE_INCLUDE, MAYBE_EXCLUDE. The same order and definitions apply on both samples. The definitions come from the accepted request evidence and match [the standard Choice criteria](../src/jev_screening/screening.py).

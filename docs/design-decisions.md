@@ -137,3 +137,13 @@ See the [experimental protocol](experimental-protocol.md#concurrency-study).
 The study uses the original 584 complete-text BEHAVE curation records, with 144 INCLUDE and 440 EXCLUDE references. The archive corroborates the size and definite confusion counts of both historical GPT-4-Turbo points. Observed historical metrics leave the UK class split and dependent measures unavailable. A separately labeled analysis shows what those metrics would be if the historical class totals matched curation. The existing TRUSTSE evidence enters the aggregate analysis without repeat inference. The runner validates the archived policies, ordered native definitions, reference snapshot, and exact request hashes before execution. [Increment 10 protocol](experiments/10-cross-slr.md)
 
 The offline comparison counts automatic exclusions and false negatives at each review's historical operating points. It also checks whether rate-based dominance survives the full range of historical gold denominators consistent with the unknown UK split. Pooled confusion counts supply micro metrics, and review-level metrics supply macro summaries and quartiles. Metrics requiring unavailable historical class splits remain blank in both summaries. [Increment 10 analysis](experiments/10-cross-slr.md#phase-10c--offline-analysis)
+
+## Historical BERNOULLI evidence
+
+The archived GPT workbook uses confidence-weighted disagreement arbitration and its own reference coding. Its summary panel reports a classified fraction labeled WS. The historical BERNOULLI-GPT replay preserves those values and reference semantics. Prefiltering Work Saved uses the full-cohort automatic exclusion fraction.
+
+The primary GPT–Jev comparison uses a shared post-policy consensus rule. Only matching definite decisions produce a definite combined decision. All other articles stay in human screening. Historical reference conflicts and unidentified UK labels remain unresolved at article level and enter the aggregate metrics through feasible sensitivity cases. Conditional-independence estimates retain fractional counts and are secondary to observed consensus. The observed-score Pareto analysis evaluates the two Jev gates retrospectively, with frozen policy performance reported separately. [Increment 11 methodology](experiments/11-bernoulli.md)
+
+## Jev configuration names
+
+Use Jev-Binary and Jev-FourWay in code, execution identifiers, documentation, and exports. Study and cohort suffixes distinguish individual executions. The rename updates label-dependent fingerprints. Request and response payloads, reference decisions, frozen gates, and screening metrics retain their original values.

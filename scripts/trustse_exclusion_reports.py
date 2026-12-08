@@ -22,12 +22,12 @@ def plot_frontiers(points, selected):
     from matplotlib.ticker import PercentFormatter
 
     styles = {
-        ("E02", PROBABILITY): ("#126172", "o", "-"),
-        ("E07", PROBABILITY): ("#9d4f34", "s", "--"),
-        ("E07", "inclusion_exclusion_margin"): ("#478070", "^", ":"),
-        ("E07", TOP_TWO): ("#732e80", "D", "-"),
-        ("E07", "directional_margin"): ("#a47826", "v", "--"),
-        ("E07", "non_exclusion_margin"): ("#596999", "P", ":"),
+        ("Jev-Binary", PROBABILITY): ("#126172", "o", "-"),
+        ("Jev-FourWay", PROBABILITY): ("#9d4f34", "s", "--"),
+        ("Jev-FourWay", "inclusion_exclusion_margin"): ("#478070", "^", ":"),
+        ("Jev-FourWay", TOP_TWO): ("#732e80", "D", "-"),
+        ("Jev-FourWay", "directional_margin"): ("#a47826", "v", "--"),
+        ("Jev-FourWay", "non_exclusion_margin"): ("#596999", "P", ":"),
     }
     figure, axes = plt.subplots(1, 3, figsize=(14.6, 5.6), sharex=True, sharey=True)
     for sample, axis in zip(("D1", "D2", "pooled"), axes):
@@ -46,7 +46,7 @@ def plot_frontiers(points, selected):
     # The chosen policies can coincide at zero loss and five exclusions.
     for config, (score, outcome) in selected.items():
         values = outcome.metrics()
-        axes[-1].scatter(values["prefiltering_loss"], values["work_saved"], s=74 if config == "E02" else 43,
+        axes[-1].scatter(values["prefiltering_loss"], values["work_saved"], s=74 if config == "Jev-Binary" else 43,
                          facecolors="none", edgecolors=styles[config, score][0], linewidth=1.7, zorder=6)
     axes[0].set_ylabel("Work Saved")
     figure.suptitle("TRUSTSE exclusion-score frontiers", x=.075, y=.97, ha="left", fontweight="bold", fontsize=18)
@@ -109,10 +109,10 @@ def write_narrative(tables, manifest, tests=None):
                          for count, definitions in FORMULAS.items() for score, formula in definitions.items())
     shortlist = " and ".join(f"{name} {SCORE_LABELS[row['score']].lower()} at {row['threshold_exact'] or 'no prefiltering'}"
                             for name, row in policies.items())
-    top_two_exclusions = budgets["E07", TOP_TWO][0]["observed_exclusions"]
-    probability_exclusions = budgets["E07", PROBABILITY][0]["observed_exclusions"]
-    stratum_e02 = diagnostics["pooled", "E02", PROBABILITY]["N_definite_EXCLUDE"]
-    stratum_e07 = diagnostics["pooled", "E07", PROBABILITY]["N_definite_EXCLUDE"]
+    top_two_exclusions = budgets["Jev-FourWay", TOP_TWO][0]["observed_exclusions"]
+    probability_exclusions = budgets["Jev-FourWay", PROBABILITY][0]["observed_exclusions"]
+    stratum_binary = diagnostics["pooled", "Jev-Binary", PROBABILITY]["N_definite_EXCLUDE"]
+    stratum_four_way = diagnostics["pooled", "Jev-FourWay", PROBABILITY]["N_definite_EXCLUDE"]
     test_line = (f"The complete automated suite passed **{tests['passed']} tests** using MockJev and mocked HTTP."
                  if tests else "The offline replay does not embed a test run.")
     return {
@@ -124,7 +124,7 @@ Only definite EXCLUDE under the existing zero-cutoff policy is eligible. The pro
 | ---: | --- | --- |
 {formulas}
 
-Derived confidence for both configurations is a strictly increasing affine transform of p_E on the definite EXCLUDE stratum. Its exact transformed cutoffs give the same exclusion sets, ties and AUROC as exclusion probability. The report verifies the transforms and uses probability as the representative of each equivalent pair. E02's historical symmetric confidence uses p_I. It equals the p_E expression when the two probabilities sum to one, as they do in these stored development predictions. The formulas remain distinct when independent rounding makes their sum differ from one.
+Derived confidence for both configurations is a strictly increasing affine transform of p_E on the definite EXCLUDE stratum. Its exact transformed cutoffs give the same exclusion sets, ties and AUROC as exclusion probability. The report verifies the transforms and uses probability as the representative of each equivalent pair. Jev-Binary's historical symmetric confidence uses p_I. It equals the p_E expression when the two probabilities sum to one, as they do in these stored development predictions. The formulas remain distinct when independent rounding makes their sum differ from one.
 
 The other four-way scores depend on how probability is allocated among the remaining outcomes. They are not generally affine transforms of exclusion probability. Directional and non-exclusion margins can be negative. Boundaries come from observed scores among definite EXCLUDE decisions. An explicit no-prefiltering point covers the all-retained option above the observed score range.
 
@@ -132,7 +132,7 @@ The versioned exclusion-only policy retains definite INCLUDE for validation at e
 """,
         "policy-selection-report.md": f"""# TRUSTSE exclusion-score selection
 
-{verification} Each pooled development cap uses 60 articles including 30 human INCLUDE. The values under caps 0–3 are the maximum exclusion counts, including any false negatives within the cap. AUROC measures correct exclusions among the {stratum_e02} E02 and {stratum_e07} E07 definite EXCLUDE predictions. Work Saved and evidence loss use the entire development population.
+{verification} Each pooled development cap uses 60 articles including 30 human INCLUDE. The values under caps 0–3 are the maximum exclusion counts, including any false negatives within the cap. AUROC measures correct exclusions among the {stratum_binary} Jev-Binary and {stratum_four_way} Jev-FourWay definite EXCLUDE predictions. Work Saved and evidence loss use the entire development population.
 
 | Configuration | Score | 0 FN | 1 FN | 2 FN | 3 FN | Correct-exclusion AUROC |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -152,11 +152,11 @@ Each cell gives the training threshold and the outcome when applied unchanged to
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 {frozen_table}
 
-Under the frozen thresholds, E02 excluded {split_frozen['D1', 'E02']['TN']} articles on D1 and {split_frozen['D2', 'E02']['TN']} on D2. E07 excluded {split_frozen['D1', 'E07']['TN']} on D1 and {split_frozen['D2', 'E07']['TN']} on D2. Neither excluded a reference-INCLUDE article on either split. [Frozen effectiveness by split](frozen-policy-effectiveness.csv)
+Under the frozen thresholds, Jev-Binary excluded {split_frozen['D1', 'Jev-Binary']['TN']} articles on D1 and {split_frozen['D2', 'Jev-Binary']['TN']} on D2. Jev-FourWay excluded {split_frozen['D1', 'Jev-FourWay']['TN']} on D1 and {split_frozen['D2', 'Jev-FourWay']['TN']} on D2. Neither excluded a reference-INCLUDE article on either split. [Frozen effectiveness by split](frozen-policy-effectiveness.csv)
 
-The E07 top-two margin excluded {top_two_exclusions} articles at pooled zero FN, compared with {probability_exclusions} for exclusion probability. The E07 probability and inclusion–exclusion margins reached the same counts at all four caps, with differing exact boundaries. Directional margin did better at the one-FN cap than top-two margin. The pooled conservative result and threshold transfer govern the selection.
+The Jev-FourWay top-two margin excluded {top_two_exclusions} articles at pooled zero FN, compared with {probability_exclusions} for exclusion probability. The Jev-FourWay probability and inclusion–exclusion margins reached the same counts at all four caps, with differing exact boundaries. Directional margin did better at the one-FN cap than top-two margin. The pooled conservative result and threshold transfer govern the selection.
 
-The selected sets share **{len(overlap['intersection'])}** correct exclusions. E02's unique IDs are {', '.join(key[:8] for key in overlap['E02_only']) or 'none'}, and E07's are {', '.join(key[:8] for key in overlap['E07_only']) or 'none'}. Their union contains **{len(overlap['union'])}** articles. This complementarity is descriptive. Each frozen policy will be evaluated individually.
+The selected sets share **{len(overlap['intersection'])}** correct exclusions. Jev-Binary's unique IDs are {', '.join(key[:8] for key in overlap['Jev-Binary_only']) or 'none'}, and Jev-FourWay's are {', '.join(key[:8] for key in overlap['Jev-FourWay_only']) or 'none'}. Their union contains **{len(overlap['union'])}** articles. This complementarity is descriptive. Each frozen policy will be evaluated individually.
 
 [Threshold transfer](threshold-transfer.csv) · [All exact points](exact-operating-points.csv) · [Pareto curves](work-saved-evidence-loss.png) · [Exclusion membership](selected-exclusion-sets.csv)
 """,
@@ -188,7 +188,7 @@ Froze **{shortlist}**. {verification} The selected thresholds are inclusive and 
 
 See the [policy selection report](policy-selection-report.md) for all six budget profiles, exclusion discrimination, transfer, and frozen classification metrics. The [manifest](frozen-policy-manifest.json) fingerprints the source predictions, development samples, prompts, model build, native definitions, routing rules, and exact thresholds.
 
-The two policies share {len(overlap['intersection'])} exclusions. E02 alone excludes {len(overlap['E02_only'])}, and E07 alone excludes {len(overlap['E07_only'])}. The conservative development results do not establish future zero evidence loss.
+The two policies share {len(overlap['intersection'])} exclusions. Jev-Binary alone excludes {len(overlap['Jev-Binary_only'])}, and Jev-FourWay alone excludes {len(overlap['Jev-FourWay_only'])}. The conservative development results do not establish future zero evidence loss.
 
 {test_line} Zero live API requests were made. Increment 9 has a [frozen-policy and retrospective evaluation plan](increment-9-execution-plan.md) for the approved 530-article benchmark.
 """,

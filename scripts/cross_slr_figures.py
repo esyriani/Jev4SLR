@@ -4,7 +4,7 @@ import io
 
 from scripts.trustse_comparative_summary import STYLES
 
-LEGEND = ("Jev E02", "Jev E07", "GPT COT", "GPT SELECTION")
+LEGEND = ("Jev-Binary", "Jev-FourWay", "GPT COT", "GPT SELECTION")
 
 
 def figures(tables, datasets):
@@ -90,7 +90,7 @@ def figures(tables, datasets):
 
         figure, axes = panels((11.4, 5.2))
         for axis, dataset in zip(axes, datasets):
-            for name in ("E02", "E07"):
+            for name in ("Jev-Binary", "Jev-FourWay"):
                 color, marker = STYLES["Jev", name]
                 rows = [row for row in tables["retrospective-operating-points"]
                         if row["dataset"] == dataset and row["configuration"] == name]
@@ -129,11 +129,11 @@ def figures(tables, datasets):
             if extended:
                 targets = sorted(targets, key=lambda name: historical[name]["FN"])
             series = {}
-            for name in ("E02", "E07"):
+            for name in ("Jev-Binary", "Jev-FourWay"):
                 relevant = {r["historical_prompt"]: r for r in matches if r["configuration"] == name}
                 series[name] = ([relevant["COT"]["zero_FN_work_saved"]]
                                 + [relevant[key]["jev_work_saved"] for key in targets])
-            for i, name in enumerate(("E02", "E07")):
+            for i, name in enumerate(("Jev-Binary", "Jev-FourWay")):
                 axis.bar([x + (i - .5) * .23 for x in range(3)], series[name], width=.21, color=STYLES["Jev", name][0])
             for index, name in enumerate(targets, 1):
                 color, marker = STYLES["GPT-4-Turbo", name]

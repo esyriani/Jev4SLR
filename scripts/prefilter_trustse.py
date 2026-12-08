@@ -15,10 +15,10 @@ from jev_screening.study_provenance import digest, json_bytes
 from scripts.validate_trustse import D1, D2
 
 SAMPLES = {"D1": (D1, ""), "D2": (D2, "-D2")}
-CONFIGURATIONS = ("E02", "E03-MAYBE", "E04", "E05", "E06", "E07")
+CONFIGURATIONS = ("Jev-Binary", "E03-MAYBE", "E04", "E05", "E06", "Jev-FourWay")
 TREATMENTS = {
-    "E06": ("E02", formulation.BINARY_PROMPT, "trustse_COT_jev_excl.txt"),
-    "E07": ("E03-MAYBE", formulation.FOUR_WAY_PROMPT, "trustse_COT_jev_four_way_excl.txt"),
+    "E06": ("Jev-Binary", formulation.BINARY_PROMPT, "trustse_COT_jev_excl.txt"),
+    "Jev-FourWay": ("E03-MAYBE", formulation.FOUR_WAY_PROMPT, "trustse_COT_jev_four_way_excl.txt"),
 }
 EXPECTED_BUILD = "typesafe/jev-1.14-20261014"
 MANIFEST = "configuration-manifest.json"

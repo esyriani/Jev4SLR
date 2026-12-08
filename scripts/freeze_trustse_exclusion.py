@@ -19,14 +19,14 @@ from scripts.audit_trustse_alignment import historical_confusion_matrices
 RESULTS = Path("results/evaluation")
 OUTPUT = RESULTS / "8c-trustse-exclusion-policy"
 SAMPLES = ("D1", "D2")
-CONFIGURATIONS = {"E02": 2, "E07": 4}
+CONFIGURATIONS = {"Jev-Binary": 2, "Jev-FourWay": 4}
 PRELIMINARY = {
-    ("E02", policy.PROBABILITY): (5, 8, 12, 13),
-    ("E07", policy.PROBABILITY): (4, 7, 8, 12),
-    ("E07", "inclusion_exclusion_margin"): (4, 7, 8, 12),
-    ("E07", policy.TOP_TWO): (5, 6, 8, 12),
-    ("E07", "directional_margin"): (3, 8, 8, 8),
-    ("E07", "non_exclusion_margin"): (4, 7, 8, 11),
+    ("Jev-Binary", policy.PROBABILITY): (5, 8, 12, 13),
+    ("Jev-FourWay", policy.PROBABILITY): (4, 7, 8, 12),
+    ("Jev-FourWay", "inclusion_exclusion_margin"): (4, 7, 8, 12),
+    ("Jev-FourWay", policy.TOP_TWO): (5, 6, 8, 12),
+    ("Jev-FourWay", "directional_margin"): (3, 8, 8, 8),
+    ("Jev-FourWay", "non_exclusion_margin"): (4, 7, 8, 11),
 }
 CHECKED_FIELDS = (*evaluation_reports.PREDICTION_FIELDS, "derived_confidence", "reference_decision_raw", "reference_decision",
                   "screening_decision", "abstention_reason", "confusion_category")
@@ -42,7 +42,7 @@ def load_development(database, study, verified_references):
         baseline = {(row["experiment_id"], row["article_id"]): row for row in csv.DictReader(stream)}
     candidates = {item["configuration"]: item for item in document["selected_candidates"]}
     if candidates.keys() != CONFIGURATIONS.keys():
-        raise ValueError("The 8B shortlist must contain exactly E02 and E07.")
+        raise ValueError("The 8B shortlist must contain exactly Jev-Binary and Jev-FourWay.")
     populations, metadata, membership, reference_files, normalization = {}, {}, {}, {}, {}
     with experiment_db.open_database(database, writable=False) as db:
         db.execute("BEGIN")
@@ -194,10 +194,10 @@ def analyze(populations):
 
 
 def select(by_key, transfers):
-    primary = policy.best_zero_fn(by_key["pooled", "E02", policy.PROBABILITY])
-    probability = policy.best_zero_fn(by_key["pooled", "E07", policy.PROBABILITY])
-    top_two = policy.best_zero_fn(by_key["pooled", "E07", policy.TOP_TWO])
-    probability_transfers, top_two_transfers = (transfers["E07", score] for score in (policy.PROBABILITY, policy.TOP_TWO))
+    primary = policy.best_zero_fn(by_key["pooled", "Jev-Binary", policy.PROBABILITY])
+    probability = policy.best_zero_fn(by_key["pooled", "Jev-FourWay", policy.PROBABILITY])
+    top_two = policy.best_zero_fn(by_key["pooled", "Jev-FourWay", policy.TOP_TWO])
+    probability_transfers, top_two_transfers = (transfers["Jev-FourWay", score] for score in (policy.PROBABILITY, policy.TOP_TWO))
     baseline = [(len(result.excluded), result.point.matrix.fn) for result in probability_transfers]
     alternative = [(len(result.excluded), result.point.matrix.fn) for result in top_two_transfers]
     transfer_improved = (all(new_fn <= old_fn for (_, old_fn), (_, new_fn) in zip(baseline, alternative))
@@ -205,8 +205,8 @@ def select(by_key, transfers):
                               or (all(new_n >= old_n for (old_n, _), (new_n, _) in zip(baseline, alternative))
                                   and alternative != baseline)))
     use_top_two = len(top_two.excluded) > len(probability.excluded) or transfer_improved
-    return {"E02": (policy.PROBABILITY, primary),
-            "E07": (policy.TOP_TWO, top_two) if use_top_two else (policy.PROBABILITY, probability)}
+    return {"Jev-Binary": (policy.PROBABILITY, primary),
+            "Jev-FourWay": (policy.TOP_TWO, top_two) if use_top_two else (policy.PROBABILITY, probability)}
 
 
 def _write_csv(rows):
@@ -233,8 +233,8 @@ def run(args):
     frozen = []
     left, right = (selected[c][1] for c in CONFIGURATIONS)
     shared = sorted(left.excluded & right.excluded)
-    overlap = {"intersection": shared, "E02_only": sorted(left.excluded - right.excluded),
-               "E07_only": sorted(right.excluded - left.excluded), "union": sorted(left.excluded | right.excluded)}
+    overlap = {"intersection": shared, "Jev-Binary_only": sorted(left.excluded - right.excluded),
+               "Jev-FourWay_only": sorted(right.excluded - left.excluded), "union": sorted(left.excluded | right.excluded)}
     for config, (score, result) in selected.items():
         options = CONFIGURATIONS[config]
         point = result.metrics()
@@ -265,8 +265,8 @@ def run(args):
                           "threshold": "Exclude only on score >= threshold. Null threshold is the explicit no-prefiltering policy.",
                           "include": "Retain definite INCLUDE for human validation at every threshold.",
                           "failure": "Failed, missing, pending, or invalid predictions go to human screening with a separate status."},
-                "selection_procedure": {"primary": "E02 exclusion probability",
-                                        "secondary": "Prefer E07 top-two margin for higher pooled zero-FN savings or better transfer. "
+                "selection_procedure": {"primary": "Jev-Binary exclusion probability",
+                                        "secondary": "Prefer Jev-FourWay top-two margin for higher pooled zero-FN savings or better transfer. "
                                                      "Transfer favors fewer FN without increases in either direction, then more "
                                                      "exclusions when FN counts agree.",
                                         "threshold": "Maximize pooled D1+D2 exclusions at zero FN. Ties choose the lowest observed "

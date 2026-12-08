@@ -39,7 +39,7 @@ def test_matching_uses_study_specific_budget_and_preserves_uk_uncertainty():
     frozen = exclusion_policy.evaluate(items, score, "0.94")
     points = exclusion_policy.observed_points(items, score)
     base, _ = aggregate_baselines({"COT": {"TP": 1, "TN": 1, "FP": 0, "FN": 1, "UK": 1}}, 2, 2)
-    observed, retro = matched_comparisons({"dataset": "fixture", "configuration": "E02"}, points, frozen,
+    observed, retro = matched_comparisons({"dataset": "fixture", "configuration": "Jev-Binary"}, points, frozen,
                                          [{**base, "configuration": "COT", "exclusions": 2}])
     assert observed["jev_exclusions"] == 1 and not observed["jev_dominates_on_FN_counts"]
     assert (retro["zero_FN_exclusions"], retro["max_exclusions_at_historical_FN"], retro["historical_FN"]) == (2, 3, 1)
@@ -48,7 +48,7 @@ def test_matching_uses_study_specific_budget_and_preserves_uk_uncertainty():
 
 
 def test_response_audit_checks_native_probabilities_and_recorded_usage(api_body):
-    config = experiments.Config("E02", "test", "test", "COT", primitive="choice")
+    config = experiments.Config("Jev-Binary", "test", "test", "COT", primitive="choice")
     raw = api_body({"type": "choice", "choice": "EXCLUDE", "probabilities": {"INCLUDE": .04, "EXCLUDE": .96},
                    "confidence": .92})
     row = {"response_json": json.dumps(raw), "model_returned": raw["model"], "response_id": raw["id"],

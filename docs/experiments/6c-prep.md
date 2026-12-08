@@ -33,10 +33,10 @@ The physical database hash remains supplemental provenance. Older hash definitio
 From the repository root, use a fresh output path for each command.
 
 ~~~powershell
-python -m jev_screening capture-reference --experiment E02 --artifact path/to/archived/articles.csv --references-sha256 SAVED_REFERENCE_SHA256 --output results/e02-original.json
-python -m jev_screening reproduce --experiment E02 --reference-snapshot results/evaluation/6c-prep/verified-references-v1/E02.json --output results/e02-reproduction
+python -m jev_screening capture-reference --experiment Jev-Binary --artifact path/to/archived/articles.csv --references-sha256 SAVED_REFERENCE_SHA256 --output results/Jev-Binary-original.json
+python -m jev_screening reproduce --experiment Jev-Binary --reference-snapshot results/evaluation/6c-prep/verified-references-v1/Jev-Binary.json --output results/Jev-Binary-reproduction
 python -m jev_screening capture-reference --dataset TRUSTSE --basis final --output results/trustse-final.json
-python -m jev_screening reevaluate --experiment E02 --reference-snapshot results/trustse-final.json --output results/e02-final-reference-review
+python -m jev_screening reevaluate --experiment Jev-Binary --reference-snapshot results/trustse-final.json --output results/Jev-Binary-final-reference-review
 ~~~
 
 For new experiments with frozen references, `reproduce` can use the stored binding directly. For a historical experiment, supply its independently verified archived snapshot. `--stage` and `--dataset-version` can describe documented provenance for a new dataset snapshot. Reevaluation checks membership, accepted request content, and frozen original article content when available. It writes separate reports and preserves the original evidence. These example commands illustrate the operations. The alternate TRUSTSE reference was only exercised with synthetic data in regression tests.
@@ -63,7 +63,7 @@ Dataset-specific scripts previously depended on each other's private helpers. Sh
 
 `register-prompt --configuration PATH` optionally registers version-1 JSON with `instructions`, `primitive`, `outcomes`, and optional `parent`. Each outcome contains an `identifier` and `description`. Array order is request order. Instructions must match the adapted text and the native identifiers must match the existing primitive. The parent, when present, names a registered protocol for the same dataset. The hash-checked archive directory `<database filename>.jev-protocols` belongs with the SQLite backup. The manifest supplies request definitions independently of model execution settings and evaluation policy.
 
-The compatibility check matched **330 request bodies byte for byte** across 11 archived E01–E07 configurations, including the BibTeX variant. Frozen historical fingerprints verified. MockJev tests exercise reordered supported outcomes and archive tamper detection. This increment registered no new experimental variant. Request compatibility ledger (`results/evaluation/6c-prep/protocol-compatibility.csv`)
+The compatibility check matched **330 request bodies byte for byte** across 11 archived development configurations, including the BibTeX variant. Frozen historical fingerprints verified. MockJev tests exercise reordered supported outcomes and archive tamper detection. This increment registered no new experimental variant. Request compatibility ledger (`results/evaluation/6c-prep/protocol-compatibility.csv`)
 
 ## 7. Profile and optimize offline analysis
 

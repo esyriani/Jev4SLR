@@ -2463,11 +2463,11 @@ z
 " style="stroke: #136b79"/>
     </defs>
     <g>
-     <use xlink:href="#mb981acd11d" x="374.739156" y="82.794438" style="fill: #136b79; stroke: #136b79"/>
+     <use xlink:href="#mb981acd11d" x="356.104" y="82.794438" style="fill: #136b79; stroke: #136b79"/>
     </g>
    </g>
    <g id="text_58">
-    <text style="font-size: 10px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #182c3b" x="392.739156" y="86.294438" transform="rotate(-0 392.739156 86.294438)">Jev E02</text>
+    <text style="font-size: 10px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #182c3b" x="374.104" y="86.294438" transform="rotate(-0 374.104 86.294438)">Jev-Binary</text>
    </g>
    <g id="line2d_158">
     <defs>
@@ -2479,11 +2479,11 @@ z
 " style="stroke: #8a477d; stroke-linejoin: miter"/>
     </defs>
     <g>
-     <use xlink:href="#mb0a0a0e8fb" x="459.982906" y="82.794438" style="fill: #8a477d; stroke: #8a477d; stroke-linejoin: miter"/>
+     <use xlink:href="#mb0a0a0e8fb" x="454.243063" y="82.794438" style="fill: #8a477d; stroke: #8a477d; stroke-linejoin: miter"/>
     </g>
    </g>
    <g id="text_59">
-    <text style="font-size: 10px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #182c3b" x="477.982906" y="86.294438" transform="rotate(-0 477.982906 86.294438)">Jev E07</text>
+    <text style="font-size: 10px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #182c3b" x="472.243063" y="86.294438" transform="rotate(-0 472.243063 86.294438)">Jev-FourWay</text>
    </g>
    <g id="line2d_159">
     <defs>
@@ -2503,11 +2503,11 @@ z
 " style="stroke: #97532c; stroke-linejoin: miter"/>
     </defs>
     <g>
-     <use xlink:href="#mfc7b14e9a4" x="545.226656" y="82.794438" style="fill: #97532c; stroke: #97532c; stroke-linejoin: miter"/>
+     <use xlink:href="#mfc7b14e9a4" x="563.861813" y="82.794438" style="fill: #97532c; stroke: #97532c; stroke-linejoin: miter"/>
     </g>
    </g>
    <g id="text_60">
-    <text style="font-size: 10px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #182c3b" x="563.226656" y="86.294438" transform="rotate(-0 563.226656 86.294438)">GPT COT</text>
+    <text style="font-size: 10px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #182c3b" x="581.861813" y="86.294438" transform="rotate(-0 581.861813 86.294438)">GPT COT</text>
    </g>
    <g id="line2d_160">
     <defs>
@@ -2527,11 +2527,11 @@ z
 " style="stroke: #785f1c; stroke-linejoin: miter"/>
     </defs>
     <g>
-     <use xlink:href="#m343d79790f" x="637.253219" y="82.794438" style="fill: #785f1c; stroke: #785f1c; stroke-linejoin: miter"/>
+     <use xlink:href="#m343d79790f" x="655.888375" y="82.794438" style="fill: #785f1c; stroke: #785f1c; stroke-linejoin: miter"/>
     </g>
    </g>
    <g id="text_61">
-    <text style="font-size: 10px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #182c3b" x="655.253219" y="86.294438" transform="rotate(-0 655.253219 86.294438)">GPT SELECTION</text>
+    <text style="font-size: 10px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #182c3b" x="673.888375" y="86.294438" transform="rotate(-0 673.888375 86.294438)">GPT SELECTION</text>
    </g>
   </g>
  </g>

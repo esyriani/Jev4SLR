@@ -27,7 +27,7 @@ METRICS = tuple(evaluation.metrics(evaluation.Confusion())) + ("execution_covera
 COUNT_FIELDS = ("N", "N_classified", "N_positive", "N_negative", "TP", "TN", "FP", "FN", "UK", "UK_POS", "UK_NEG")
 UNKNOWN_GOLD = {"N_positive", "N_negative", "UK_POS", "UK_NEG",
                 "prefiltering_loss", "retention_recall", "negative_exclusion_rate"}
-CONFIGURATIONS = ("E02", "E07", "COT", "SELECTION")
+CONFIGURATIONS = ("Jev-Binary", "Jev-FourWay", "COT", "SELECTION")
 PREDICTION_FIELDS = tuple(field.name for field in fields(screening.Prediction) if field.name != "decision")
 
 
@@ -279,7 +279,7 @@ def cross_dataset_tables(main, matches, tables, cohorts, groups):
             pooled, stats = aggregate([cases[d][config] for d in datasets], population)
             tables["micro-aggregate"].append(pooled)
             tables["macro-median-iqr"].extend(stats)
-        for left, right in (("E02", "E07"), *((j, h) for j in ("E02", "E07") for h in ("COT", "SELECTION"))):
+        for left, right in (("Jev-Binary", "Jev-FourWay"), *((j, h) for j in ("Jev-Binary", "Jev-FourWay") for h in ("COT", "SELECTION"))):
             for metric in ("MCC", "balanced_accuracy", "work_saved", "prefiltering_loss", "FN"):
                 outcomes = Counter()
                 for dataset in datasets:
@@ -297,7 +297,7 @@ def cross_dataset_tables(main, matches, tables, cohorts, groups):
                                                                    "outcome_for_left": outcome})
                 tables["cross-dataset-wins-ties-losses"].append({"population": population, "left": left, "right": right,
                     "metric": metric, **{state: outcomes[state] for state in ("win", "tie", "loss", "unavailable")}})
-        for configuration in ("E02", "E07"):
+        for configuration in ("Jev-Binary", "Jev-FourWay"):
             for historical in ("COT", "SELECTION"):
                 for policy in ("frozen", "retrospective"):
                     rows = [row for row in matches if row["dataset"] in datasets and

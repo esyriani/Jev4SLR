@@ -1,6 +1,6 @@
 # Increment 9 — Aggregate TRUSTSE comparison
 
-The study uses the approved 530 complete-text curation records with 109 INCLUDE and 421 EXCLUDE references. E02 and E07 ran under the exact prompts, model, native definitions, and inclusive thresholds of the 8C manifest. The two benchmark runs share one frozen reference snapshot. Raw requests, responses, and attempts live in a dedicated benchmark SQLite database. The development database serves as a read-only protocol source.
+The study uses the approved 530 complete-text curation records with 109 INCLUDE and 421 EXCLUDE references. Jev-Binary and Jev-FourWay ran under the exact prompts, model, native definitions, and inclusive thresholds of the 8C manifest. The two benchmark runs share one frozen reference snapshot. Raw requests, responses, and attempts live in a dedicated benchmark SQLite database. The development database serves as a read-only protocol source.
 
 The prespecified analysis applies the frozen gates. The retrospective analysis enumerates eligible score boundaries, compares their Pareto tradeoffs with the archived GPT-4-Turbo COT and SELECTION points, and reports matched evidence-loss and Work Saved targets. The denominators for operational analysis are the full 530 and 109 reference positives. Conventional metrics preserve the existing definitions, including excluding UK from TP, TN, FP, and FN.
 

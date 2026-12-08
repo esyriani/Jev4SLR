@@ -101,13 +101,13 @@ def test_sampler_identity_and_artifact_conflicts_do_not_create_partial_samples(d
 
 def test_dry_runs_freeze_identical_articles_and_equivalent_payloads(database, capsys, tmp_path):
     assert run(database, name="E01", dry=True) == 0
-    assert run(database, "choice", "E02", dry=True) == 0
+    assert run(database, "choice", "Jev-Binary", dry=True) == 0
     captured = capsys.readouterr().out
     assert captured.count("Dry run validated 4 requests") == 2
     assert "Abstract 1" not in captured
     assert not records(database, "SELECT * FROM jev_attempts")
     with experiment_db.open_database(database) as db:
-        plans = [experiments.prepare(db, experiments.load_config(db, name)) for name in ("E01", "E02")]
+        plans = [experiments.prepare(db, experiments.load_config(db, name)) for name in ("E01", "Jev-Binary")]
         prompt = db.execute("SELECT * FROM jev_prompts").fetchone()
     assert prompt["original_text"] == ORIGINAL
     assert prompt["original_sha256"] == hashlib.sha256(ORIGINAL.encode()).hexdigest()
@@ -123,7 +123,7 @@ def test_dry_runs_freeze_identical_articles_and_equivalent_payloads(database, ca
         native = noul["questions"]["screening"]["criteria"]
         assert choice["questions"]["screening"]["criteria"] == {"INCLUDE": native["true"], "EXCLUDE": native["false"]}
     output = tmp_path / "pending.csv"
-    assert command(database, "export", "--name", "E01", "--name", "E02", "--output", str(output)) == 0
+    assert command(database, "export", "--name", "E01", "--name", "Jev-Binary", "--output", str(output)) == 0
     header, rows = read_csv(output)
     assert header == list(experiments.EXPORT_FIELDS)
     assert len(rows) == 8 and all(row["status"] == "pending" and not row["predicted_decision"] for row in rows)

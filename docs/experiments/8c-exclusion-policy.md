@@ -1,6 +1,6 @@
 # Increment 8C — Frozen exclusion policies
 
-E02 uses the binary exclusion probability. E07 uses the four-way top-two margin. The policy manifest records the exact inclusive thresholds, original prompt and model identities, native Choice outcome definitions, and fingerprints of the accepted development evidence. The exclusion-only routing policy is versioned separately from the existing symmetric evaluator. Frozen manifest (`results/evaluation/8c-trustse-exclusion-policy/frozen-policy-manifest.json`)
+Jev-Binary uses the binary exclusion probability. Jev-FourWay uses the four-way top-two margin. The policy manifest records the exact inclusive thresholds, original prompt and model identities, native Choice outcome definitions, and fingerprints of the accepted development evidence. The exclusion-only routing policy is versioned separately from the existing symmetric evaluator. Frozen manifest (`results/evaluation/8c-trustse-exclusion-policy/frozen-policy-manifest.json`)
 
 ## Reproduce the offline analysis
 

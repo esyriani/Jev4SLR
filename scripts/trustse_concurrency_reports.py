@@ -410,7 +410,7 @@ def plot(output: Path, increment: str = "7C"):
         ("Peak in-flight requests", "Simultaneous HTTP requests", "median_actual_maximum_in_flight", "actual_maximum_in_flight"),
     )
     colors, markers = ("#17667b", "#a6492b"), ("o", "s")
-    labels = ("E02-D2 · binary Choice", "E03-MAYBE-D2 · four-way Choice")
+    labels = ("Jev-Binary-D2 · binary Choice", "E03-MAYBE-D2 · four-way Choice")
     alternate = {4: "median_http_latency_ms_p95", 5: "median_retry_rate"}
 
     def value(row, field):

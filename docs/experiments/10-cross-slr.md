@@ -34,18 +34,18 @@ The user-supplied historical CSV is byte-identical to the project archive. The h
 
 | Configuration | Prompt and primitive | Automatic exclusion |
 | --- | --- | --- |
-| E02 | Binary Choice, COT | Definite EXCLUDE and `p_E >= 0.91` |
-| E07 | Four-way Choice, exclusion-oriented COT | Definite EXCLUDE and `p_E - max(p_I, p_MI, p_ME) >= 0.46` |
+| Jev-Binary | Binary Choice, COT | Definite EXCLUDE and `p_E >= 0.91` |
+| Jev-FourWay | Four-way Choice, exclusion-oriented COT | Definite EXCLUDE and `p_E - max(p_I, p_MI, p_ME) >= 0.46` |
 
-The [BEHAVE prompt sources](10-behave-protocol/review-source.txt) use the review definition, research questions, and criteria in the primary review and original curation metadata. E02 keeps the TRUSTSE full-text-retention task. E07 keeps its exclusion-before-human-screening task and four-way outcome definitions. Both preserve leniency, use one title and abstract, and omit output formatting and self-reported confidence. The historical prompt wording and the criteria used in the public SRBench random-baseline example are distinct provenance questions. Both MAYBE outcomes and missing, failed, or invalid predictions retain the article under the frozen policy.
+The [BEHAVE prompt sources](10-behave-protocol/review-source.txt) use the review definition, research questions, and criteria in the primary review and original curation metadata. Jev-Binary keeps the TRUSTSE full-text-retention task. Jev-FourWay keeps its exclusion-before-human-screening task and four-way outcome definitions. Both preserve leniency, use one title and abstract, and omit output formatting and self-reported confidence. The historical prompt wording and the criteria used in the public SRBench random-baseline example are distinct provenance questions. Both MAYBE outcomes and missing, failed, or invalid predictions retain the article under the frozen policy.
 
 The runner requests `typesafe/jev-1.14` and expects returned build `typesafe/jev-1.14-20261014`, matching Increment 9. Each configuration manifest freezes the reference snapshot, ordered membership, prompt inputs, request fingerprints, and the 8C policy digest. API input contains only title, abstract, and instructions.
 
 | Dataset and configuration | Status | Requests | Time at concurrency 8 | Input tokens | Output tokens | USD |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| TRUSTSE E02 + E07 | Measured, reuse | 1,060 | 55.63 s | 1,135,078 | 53,807 | 0.047673 |
-| BEHAVE E02 | Estimate | 584 | 27.29 s | 469,554 | 22,776 | 0.019878 |
-| BEHAVE E07 | Estimate | 584 | 33.91 s | 594,072 | 36,513 | 0.025143 |
+| TRUSTSE Jev-Binary + Jev-FourWay | Measured, reuse | 1,060 | 55.63 s | 1,135,078 | 53,807 | 0.047673 |
+| BEHAVE Jev-Binary | Estimate | 584 | 27.29 s | 469,554 | 22,776 | 0.019878 |
+| BEHAVE Jev-FourWay | Estimate | 584 | 33.91 s | 594,072 | 36,513 | 0.025143 |
 | **New execution total** | **Estimate** | **1,168** | **61.20 s** | **1,063,626** | **59,289** | **0.045021** |
 | Full benchmark, including TRUSTSE evidence | Measured plus estimate | 2,228 | 116.83 s | 2,198,704 | 113,096 | 0.092694 |
 
@@ -82,8 +82,8 @@ To select a dataset, configuration, or both, use the same runner.
 
 ~~~powershell
 & $Python -m scripts.cross_slr_benchmark run --dataset BEHAVE
-& $Python -m scripts.cross_slr_benchmark run --configuration E07
-& $Python -m scripts.cross_slr_benchmark run --dataset BEHAVE --configuration E02
+& $Python -m scripts.cross_slr_benchmark run --configuration Jev-FourWay
+& $Python -m scripts.cross_slr_benchmark run --dataset BEHAVE --configuration Jev-Binary
 ~~~
 
 The runner prints the current review, configuration, completed and remaining articles, elapsed time, and ETA. From a second PowerShell opened at the repository root, inspect status or follow durable telemetry.

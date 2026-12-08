@@ -23,8 +23,8 @@ MANIFEST = "configuration-manifest.json"
 DATABASE = "benchmark.sqlite"
 SAMPLE = "trustse-curation-complete-530"
 CONCURRENCY = 8
-EXPECTED = {"E02": (2, exclusion_policy.PROBABILITY, Fraction(91, 100)),
-            "E07": (4, exclusion_policy.TOP_TWO, Fraction(23, 50))}
+EXPECTED = {"Jev-Binary": (2, exclusion_policy.PROBABILITY, Fraction(91, 100)),
+            "Jev-FourWay": (4, exclusion_policy.TOP_TWO, Fraction(23, 50))}
 
 
 def frozen_policy(path):

@@ -44,10 +44,10 @@ def test_frozen_cutoff_minimizes_d1_workload_and_breaks_ties_by_smaller_cutoff()
     rows = [example(".40", 0, 1, .9), example(".31", 0, 1, .8), example(".30", 0, 1, .8), example(".20", 1, .9, .1)]
     assert choose_d1_cutoff(rows) == rows[2]
     assert choose_d1_cutoff(rows[-1:]) is None
-    assert _point_thresholds({"E02": {"selected_threshold": "0.30"}}, "E02")["frozen"] == Decimal(".30")
-    assert _point_thresholds({"E02": {"selected_threshold": "0.00"}}, "E02")["frozen"] == Decimal(0)
-    assert "frozen" not in _point_thresholds({"E02": {"selected_threshold": None}}, "E02")
-    assert policy.decide(".40", _point_thresholds({"E02": {"selected_threshold": "0.30"}}, "E02")["frozen"]).screening_decision == "UK"
+    assert _point_thresholds({"Jev-Binary": {"selected_threshold": "0.30"}}, "Jev-Binary")["frozen"] == Decimal(".30")
+    assert _point_thresholds({"Jev-Binary": {"selected_threshold": "0.00"}}, "Jev-Binary")["frozen"] == Decimal(0)
+    assert "frozen" not in _point_thresholds({"Jev-Binary": {"selected_threshold": None}}, "Jev-Binary")
+    assert policy.decide(".40", _point_thresholds({"Jev-Binary": {"selected_threshold": "0.30"}}, "Jev-Binary")["frozen"]).screening_decision == "UK"
 
 
 def test_only_article_text_changes_the_configuration_fingerprint_as_allowed():

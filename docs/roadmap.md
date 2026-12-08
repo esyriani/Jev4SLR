@@ -20,6 +20,7 @@
 | 10A–10B | [Cross-SLR benchmark preparation and manual execution](experiments/10-cross-slr.md) (completed). Reused TRUSTSE evidence and accepted 1,168 new BEHAVE predictions. |
 | 10C | [Aggregate comparative evaluation](experiments/10-cross-slr.md#phase-10c--offline-analysis) (completed). Frozen-policy results, exact retrospective curves, and cross-review summaries. |
 | 10 extension | [ESM_2, TESTNN and DTCPS](experiments/10-transfer-extension.md) (completed). Accepted 1,380 new responses and reported aggregate results across all five reviews. |
+| 11 | [GPT and Jev consensus across five reviews](experiments/11-bernoulli.md) (completed offline). Includes historical BERNOULLI replay, conditional independence, reference sensitivity, and retrospective Pareto frontiers. |
 
 The [public benchmark](../benchmark/README.md) covers 1,804 articles across five reviews. It distinguishes frozen-policy performance from retrospective sweeps and discloses development overlap. The detailed experiment notes refer to private workspace paths for the original evidence.
 
@@ -27,7 +28,7 @@ The [public benchmark](../benchmark/README.md) covers 1,804 articles across five
 
 - **Increment 1** provides credential-free dry runs, validated Noul and Choice calls, thresholds, and per-article CSV and JSON evidence. API errors produce failure records.
 - **Increment 2** prepares article and human reference CSVs with stable IDs, validates exact coverage and protocol text, and supports selecting an article by ID.
-- **Increment 3** persists the shared TRUSTSE sample, original and adapted COT prompts, and the E01 and E02 plans. It supports sequential execution, retry and resume, and paired CSV export. MockJev exercises the same workflow offline.
+- **Increment 3** persists the shared TRUSTSE sample, original and adapted COT prompts, and the E01 and Jev-Binary plans. It supports sequential execution, retry and resume, and paired CSV export. MockJev exercises the same workflow offline.
 - **Increment 4** evaluates Noul and binary Choice against human screening labels and exports confidence-based abstentions, confusion, metrics, and paired disagreements offline.
 - **Increment 5A** adds native categorical and confidence-based four-way Choice evaluation on the fixed TRUSTSE sample. It records abstention reasons, retention recall, and reference-stratified transitions between primitives.
 - **Increment 5B** varies thematic relevance in two matched prompt pairs on the fixed TRUSTSE sample. Controlled prompt comparisons verify the stored request difference and compare screening effectiveness offline.

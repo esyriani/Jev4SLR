@@ -17,13 +17,13 @@ from jev_screening.storage import csv_bytes, new_artifacts
 from jev_screening.study_provenance import digest, json_bytes
 from scripts import compare_trustse as trustse
 from scripts.cross_slr_benchmark import ROOT, validate
+from scripts.historical_outcomes import GOLD_BY_OUTCOME, historical_records
 
 SENT = Path("data/reference/behave-curation")
 BASED_ON = Path("docs/experiments/10-behave-protocol")
 TRANSFER_SOURCES = Path("data/reference/cross-slr-extension")
 TRANSFER_PROTOCOLS = Path("docs/experiments/10-transfer-protocols")
 TRANSFER_REVIEWS = {"ESM_2": "ESM_2.tsv", "TESTNN": "TestNN.tsv", "DTCPS": "DTCPS.tsv"}
-GOLD_BY_OUTCOME = {"TP": "INCLUDE", "FN": "INCLUDE", "TN": "EXCLUDE", "FP": "EXCLUDE"}
 ALIASES = {"esm_2": "ESM2", "gamese": "GAMESEFINAL"}
 LOCAL_FIELDS = ("total_articles", "include", "exclude", "include_prevalence", "complete_text",
                 "eligible_include", "eligible_exclude", "complete_text_eligible", "reference_stage",
@@ -49,20 +49,6 @@ def read_population(path):
 def eligible_articles(articles):
     return {key: REFERENCE_LABELS[row.screening] for key, row in articles.items()
             if (row.title or "").strip() and (row.abstract or "").strip() and row.screening in REFERENCE_LABELS}
-
-
-def historical_records(path):
-    datasets = defaultdict(lambda: defaultdict(dict))
-    for row in read_rows(path):
-        prompt = row["Prompt"]
-        if prompt not in ("COT", "SELECTION"):
-            continue
-        articles = datasets[row["Dataset"]][prompt]
-        key, decision = row["Article"], row["Decision"]
-        if not key.strip() or key in articles or decision not in (GOLD_BY_OUTCOME.keys() | {"UK"}):
-            raise ValueError(f"Invalid historical record in {row['Dataset']} / {prompt}.")
-        articles[key] = decision
-    return datasets
 
 
 def historical_summary(prompts):

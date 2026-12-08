@@ -224,7 +224,7 @@ def plot_live(rows):
                  ("median_http_latency_ms_median", "Median HTTP latency (ms)"))
         for axis, (field, title) in zip(axes.flat, specs):
             for increment, linestyle in (("7C", "--"), ("7D", "-")):
-                for parent, color in (("E02-D2", "#17667b"), ("E03-MAYBE-D2", "#a6492b")):
+                for parent, color in (("Jev-Binary-D2", "#17667b"), ("E03-MAYBE-D2", "#a6492b")):
                     cells = [row for row in rows if row["increment"] == increment and row["parent_experiment"] == parent]
                     axis.plot([int(row["concurrency"]) for row in cells], [number(row, field) for row in cells],
                               color=color, linestyle=linestyle, marker="o",

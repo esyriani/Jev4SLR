@@ -1,6 +1,6 @@
 # Cross-SLR extension · ESM_2, TESTNN and DTCPS
 
-The six prepared experiments reuse the frozen E02 binary Choice gate (definite EXCLUDE and `p_E ≥ 0.91`) and E07 four-way Choice gate (definite EXCLUDE and top-two margin `≥ 0.46`). They use `typesafe/jev-1.14`, expected build `typesafe/jev-1.14-20261014`, and concurrency 8. Each article supplies its title and abstract. Reference labels remain local. Both MAYBE outcomes retain the article.
+The six prepared experiments reuse the frozen Jev-Binary binary Choice gate (definite EXCLUDE and `p_E ≥ 0.91`) and Jev-FourWay four-way Choice gate (definite EXCLUDE and top-two margin `≥ 0.46`). They use `typesafe/jev-1.14`, expected build `typesafe/jev-1.14-20261014`, and concurrency 8. Each article supplies its title and abstract. Reference labels remain local. Both MAYBE outcomes retain the article.
 
 ## Cohorts and references
 
@@ -16,7 +16,7 @@ The historical outcome export has 114, 175, and 401 records per prompt for ESM2,
 
 ## Prompts
 
-The adapted prompts use the review definitions, research questions and eligibility criteria from the primary papers and the submitted curation metadata. The E02 task still asks about retention for full-text screening. The E07 task still asks whether available evidence justifies automatic exclusion. Both use the established leniency and the exact native outcome definitions from the frozen plan. The archived wording of the historical GPT-4-Turbo requests remains unverified.
+The adapted prompts use the review definitions, research questions and eligibility criteria from the primary papers and the submitted curation metadata. The Jev-Binary task still asks about retention for full-text screening. The Jev-FourWay task still asks whether available evidence justifies automatic exclusion. Both use the established leniency and the exact native outcome definitions from the frozen plan. The archived wording of the historical GPT-4-Turbo requests remains unverified.
 
 - ESM_2 covers adaptive interfaces in eHealth for chronic disease and preserves the review's publication, language, version and interface exclusions. [Review protocol](https://link.springer.com/article/10.1007/s11257-023-09384-9)
 - TESTNN covers testing or verification for modern neural-network-based safety-critical control software and preserves the review's explicit allowance for short, in-progress and preprint studies. [Review protocol](https://arxiv.org/abs/1910.06715)

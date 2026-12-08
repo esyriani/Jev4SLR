@@ -86,18 +86,18 @@ def completion(tables, test_results=None):
     ranking = tables["exclusion-ranking"]
     four_rows = []
     for dataset in ("TRUSTSE", "BEHAVE"):
-        maybes = {r["llm_outcome"]: r for r in native if r["dataset"] == dataset and r["configuration"] == "E07"
+        maybes = {r["llm_outcome"]: r for r in native if r["dataset"] == dataset and r["configuration"] == "Jev-FourWay"
                   and r["llm_outcome"].startswith("MAYBE_")}
         auc = {r["configuration"]: _number(r["AUROC"]) for r in ranking if r["dataset"] == dataset}
         four_rows.append((dataset, *[maybes[key]["count"] for key in ("MAYBE_INCLUDE", "MAYBE_EXCLUDE")],
                           *[sum(r[field] for r in maybes.values()) for field in ("gold_include", "gold_exclude")],
-                          auc["E02"], auc["E07"]))
+                          auc["Jev-Binary"], auc["Jev-FourWay"]))
     four = _table(("Review", "MAYBE_INCLUDE", "MAYBE_EXCLUDE", "INCLUDE references among MAYBEs",
-                   "EXCLUDE references among MAYBEs", "E02 exclusion AUROC", "E07 exclusion AUROC"), four_rows)
+                   "EXCLUDE references among MAYBEs", "Jev-Binary exclusion AUROC", "Jev-FourWay exclusion AUROC"), four_rows)
     shift = _table(("Jev", "TRUSTSE Work Saved", "BEHAVE Work Saved", "TRUSTSE evidence loss", "BEHAVE evidence loss"),
                    ((key, *[percentage(results[dataset, key][metric])
                             for metric in ("work_saved", "prefiltering_loss") for dataset in ("TRUSTSE", "BEHAVE")])
-                    for key in ("E02", "E07")))
+                    for key in ("Jev-Binary", "Jev-FourWay")))
     live = [r for r in tables["execution-summary"] if r["family"] == "Jev"]
     performance = _performance_table(live)
     per_review_time = {}
@@ -110,11 +110,11 @@ def completion(tables, test_results=None):
     tests = _test_summary(test_results)
     return f"""# Increment 10C · Cross-SLR comparative evaluation
 
-**The frozen Jev policies missed substantially less evidence on BEHAVE while leaving more articles for manual screening than either historical GPT-4-Turbo strategy.** On the retrospective curves, E02 Pareto-dominated both GPT operating points on both reviews. E07 dominated SELECTION on both. The four-way configuration had the stronger zero-FN operating point on BEHAVE. The binary configuration had the stronger zero-FN operating point on TRUSTSE.
+**The frozen Jev policies missed substantially less evidence on BEHAVE while leaving more articles for manual screening than either historical GPT-4-Turbo strategy.** On the retrospective curves, Jev-Binary Pareto-dominated both GPT operating points on both reviews. Jev-FourWay dominated SELECTION on both. The four-way configuration had the stronger zero-FN operating point on BEHAVE. The binary configuration had the stronger zero-FN operating point on TRUSTSE.
 
 ## Frozen-policy results
 
-E02 applied the prespecified exclusion probability gate ≥ 0.91. E07 applied the prespecified top-two margin gate ≥ 0.46. Work Saved counts all automatic exclusions, including FN. Evidence loss uses all relevant references as its denominator. Conventional recall and MCC use definite classifications. Coverage shows how often those classifications were available.
+Jev-Binary applied the prespecified exclusion probability gate ≥ 0.91. Jev-FourWay applied the prespecified top-two margin gate ≥ 0.46. Work Saved counts all automatic exclusions, including FN. Evidence loss uses all relevant references as its denominator. Conventional recall and MCC use definite classifications. Coverage shows how often those classifications were available.
 
 {frozen_table}
 
@@ -128,7 +128,7 @@ The exact curves include every observed score boundary among definite EXCLUDE pr
 
 {dominance}
 
-Dominance uses equal Work Saved denominators within each review, with one strict improvement across Work Saved and FN. The rate-robust column also requires Pareto dominance at the lowest historical evidence-loss rate allowed by the archive. GPT COT's Work Saved exceeded E07's maximum on both reviews. [Exact points](retrospective-operating-points.csv) · [Pareto fronts](pareto-operating-points.csv) · [All matched targets](matched-comparisons.csv) · [Complete curves](retrospective-curves.svg) · [Matched budgets figure](matched-fn-budgets.svg)
+Dominance uses equal Work Saved denominators within each review, with one strict improvement across Work Saved and FN. The rate-robust column also requires Pareto dominance at the lowest historical evidence-loss rate allowed by the archive. GPT COT's Work Saved exceeded Jev-FourWay's maximum on both reviews. [Exact points](retrospective-operating-points.csv) · [Pareto fronts](pareto-operating-points.csv) · [All matched targets](matched-comparisons.csv) · [Complete curves](retrospective-curves.svg) · [Matched budgets figure](matched-fn-budgets.svg)
 
 ## Cross-review effectiveness and transfer
 
@@ -138,13 +138,13 @@ The micro rows use pooled confusion counts. The companion table gives the macro 
 
 {shift}
 
-TRUSTSE has 109 positives among 530 records (20.57%) and BEHAVE has 144 among 584 (24.66%). The higher-prevalence review also yielded far more Work Saved under both gates. Two observations cannot identify a prevalence effect. Review topic, eligibility, reference provenance and score distributions differ. The gates demonstrated practical transfer on BEHAVE, with an increased evidence-loss rate for E02 and a lower rate for E07. This is one transfer review. [Prevalence and effectiveness](prevalence-and-effectiveness.csv)
+TRUSTSE has 109 positives among 530 records (20.57%) and BEHAVE has 144 among 584 (24.66%). The higher-prevalence review also yielded far more Work Saved under both gates. Two observations cannot identify a prevalence effect. Review topic, eligibility, reference provenance and score distributions differ. The gates demonstrated practical transfer on BEHAVE, with an increased evidence-loss rate for Jev-Binary and a lower rate for Jev-FourWay. This is one transfer review. [Prevalence and effectiveness](prevalence-and-effectiveness.csv)
 
 ## Four-way probability evidence
 
 {four}
 
-E07 surfaced {abstentions} native MAYBE responses across the reviews and routed them to human screening. The AUROC values describe separation of correct from incorrect exclusions within each configuration's definite EXCLUDE predictions. Those strata can differ in size and composition. BEHAVE's higher zero-FN Work Saved shows a practical benefit for the complete E07 configuration. E02 reached higher workload targets and used fewer tokens in both reviews. The configurations also differ in prompt formulation and scoring. The isolated effect of four-way probabilities remains unresolved. [Native distributions](native-outcomes.csv) · [Exclusion ranking](exclusion-ranking.csv)
+Jev-FourWay surfaced {abstentions} native MAYBE responses across the reviews and routed them to human screening. The AUROC values describe separation of correct from incorrect exclusions within each configuration's definite EXCLUDE predictions. Those strata can differ in size and composition. BEHAVE's higher zero-FN Work Saved shows a practical benefit for the complete Jev-FourWay configuration. Jev-Binary reached higher workload targets and used fewer tokens in both reviews. The configurations also differ in prompt formulation and scoring. The isolated effect of four-way probabilities remains unresolved. [Native distributions](native-outcomes.csv) · [Exclusion ranking](exclusion-ranking.csv)
 
 ## Execution and integrity
 
@@ -156,7 +156,7 @@ All 2,228 expected accepted responses were checked against raw JSON, frozen requ
 
 ## Scope and limitations
 
-TRUSTSE contributed to methodological development. The full benchmark includes 62 mapped or possible development-overlap records, and the transfer evidence here is BEHAVE alone. TRUSTSE's stored labels share one original annotation and its screening stage is uncertain. BEHAVE uses a database-search selection annotation that sometimes incorporated full-text evidence. Curation provenance and population size support aggregate comparison. Historical article-level equivalence remains unverified, and the BEHAVE archive contains one conflicting gold indication across prompts. Benchmark protocol details and exact historical wording remain incomplete. The reported confidence gates are empirical rules whose cross-review calibration remains unverified. The frozen points favor evidence preservation, and the retrospective results show a workload advantage at matched FN budgets. E02 covers a broader workload range, and E07 offers stronger low-loss routing on BEHAVE.
+TRUSTSE contributed to methodological development. The full benchmark includes 62 mapped or possible development-overlap records, and the transfer evidence here is BEHAVE alone. TRUSTSE's stored labels share one original annotation and its screening stage is uncertain. BEHAVE uses a database-search selection annotation that sometimes incorporated full-text evidence. Curation provenance and population size support aggregate comparison. Historical article-level equivalence remains unverified, and the BEHAVE archive contains one conflicting gold indication across prompts. Benchmark protocol details and exact historical wording remain incomplete. The reported confidence gates are empirical rules whose cross-review calibration remains unverified. The frozen points favor evidence preservation, and the retrospective results show a workload advantage at matched FN budgets. Jev-Binary covers a broader workload range, and Jev-FourWay offers stronger low-loss routing on BEHAVE.
 """
 
 
@@ -168,25 +168,25 @@ def extension(tables, test_results=None):
     ranking = {(r["dataset"], r["configuration"]): r["AUROC"] for r in tables["exclusion-ranking"]}
     native_rows = []
     for dataset in datasets:
-        four = {r["llm_outcome"]: r for r in native if r["dataset"] == dataset and r["configuration"] == "E07"}
+        four = {r["llm_outcome"]: r for r in native if r["dataset"] == dataset and r["configuration"] == "Jev-FourWay"}
         native_rows.append((dataset, four["MAYBE_INCLUDE"]["count"], four["MAYBE_EXCLUDE"]["count"],
-                            _number(ranking[dataset, "E02"]), _number(ranking[dataset, "E07"])))
+                            _number(ranking[dataset, "Jev-Binary"]), _number(ranking[dataset, "Jev-FourWay"])))
     executions = [r for r in tables["execution-summary"] if r["family"] == "Jev"]
     execution = {r["population"]: r for r in tables["execution-totals"]}
     full, added = execution["all_reviews"], execution["new_reviews"]
     matched = tables["matched-fn-budgets"]
     zero = {(r["dataset"], r["configuration"]): r["zero_FN_exclusions"] for r in matched}
-    zero_table = _table(("Review", "E02 exclusions at zero FN", "E07 exclusions at zero FN"),
-                        ((dataset, zero[dataset, "E02"], zero[dataset, "E07"]) for dataset in datasets))
+    zero_table = _table(("Review", "Jev-Binary exclusions at zero FN", "Jev-FourWay exclusions at zero FN"),
+                        ((dataset, zero[dataset, "Jev-Binary"], zero[dataset, "Jev-FourWay"]) for dataset in datasets))
     metrics = " · ".join(f"[{d} metrics]({d.lower()}-metrics.csv)" for d in datasets)
     tests = _test_summary(test_results)
     return f"""# Cross-SLR extension · Five-review aggregate comparison
 
-The frozen policies transferred unevenly. DTCPS had low evidence loss, ESM_2 lost a material share of relevant records, and TESTNN lost about half. E02 and E07 each lost 57 of 533 relevant records across all five reviews. Their pooled Work Saved differed by one exclusion. The review-level results show where the frozen policies are useful and where these thresholds are too risky.
+The frozen policies transferred unevenly. DTCPS had low evidence loss, ESM_2 lost a material share of relevant records, and TESTNN lost about half. Jev-Binary and Jev-FourWay each lost 57 of 533 relevant records across all five reviews. Their pooled Work Saved differed by one exclusion. The review-level results show where the frozen policies are useful and where these thresholds are too risky.
 
 ## Frozen policies
 
-E02 excludes a definite EXCLUDE at exclusion probability ≥ 0.91. E07 excludes a definite EXCLUDE at top-two margin ≥ 0.46. Work Saved includes all automatic exclusions. Evidence loss is FN divided by total positive references. MCC and balanced accuracy use definite classifications, and coverage gives their share of the cohort.
+Jev-Binary excludes a definite EXCLUDE at exclusion probability ≥ 0.91. Jev-FourWay excludes a definite EXCLUDE at top-two margin ≥ 0.46. Work Saved includes all automatic exclusions. Evidence loss is FN divided by total positive references. MCC and balanced accuracy use definite classifications, and coverage gives their share of the cohort.
 
 {_frozen_table(main)}
 
@@ -200,7 +200,7 @@ Each curve evaluates the exact observed gates on definite EXCLUDE predictions an
 
 {zero_table}
 
-Neither TESTNN curve yielded a nonzero workload saving at zero FN. DTCPS had 27 zero-FN exclusions with E07 and 12 with E02. ESM_2 and DTCPS historical workloads were beyond the full Jev curves. TESTNN matched both historical workloads with fewer raw FN under both configurations. That improvement in FN does not establish rate dominance across all allowed historical UK splits. The report counts dominance only when Work Saved is at least as high and loss at least as low, with one strict improvement. Rate-robust dominance must also hold at the minimum historical evidence-loss rate allowed by the archive.
+Neither TESTNN curve yielded a nonzero workload saving at zero FN. DTCPS had 27 zero-FN exclusions with Jev-FourWay and 12 with Jev-Binary. ESM_2 and DTCPS historical workloads were beyond the full Jev curves. TESTNN matched both historical workloads with fewer raw FN under both configurations. That improvement in FN does not establish rate dominance across all allowed historical UK splits. The report counts dominance only when Work Saved is at least as high and loss at least as low, with one strict improvement. Rate-robust dominance must also hold at the minimum historical evidence-loss rate allowed by the archive.
 
 {_budget_table(matched, results)}
 
@@ -218,9 +218,9 @@ The aggregate table reports micro metrics from pooled counts. Macro means, media
 
 ## Binary and four-way Choice
 
-{_table(("Review", "E07 MAYBE_INCLUDE", "E07 MAYBE_EXCLUDE", "E02 exclusion AUROC", "E07 exclusion AUROC"), native_rows)}
+{_table(("Review", "Jev-FourWay MAYBE_INCLUDE", "Jev-FourWay MAYBE_EXCLUDE", "Jev-Binary exclusion AUROC", "Jev-FourWay exclusion AUROC"), native_rows)}
 
-The AUROC compares correct and incorrect exclusions among each configuration's own definite EXCLUDE predictions. E07 had higher MCC and lower classification coverage in every review. It yielded stronger zero-FN workloads on BEHAVE and DTCPS, while E02 did so on TRUSTSE and ESM_2. TESTNN tied at zero. This is a comparison between complete configurations, which differ in prompt formulation and score as well as the number of choices.
+The AUROC compares correct and incorrect exclusions among each configuration's own definite EXCLUDE predictions. Jev-FourWay had higher MCC and lower classification coverage in every review. It yielded stronger zero-FN workloads on BEHAVE and DTCPS, while Jev-Binary did so on TRUSTSE and ESM_2. TESTNN tied at zero. This is a comparison between complete configurations, which differ in prompt formulation and score as well as the number of choices.
 
 [Native distributions](native-outcomes.csv) · [Exclusion ranking](exclusion-ranking.csv)
 
